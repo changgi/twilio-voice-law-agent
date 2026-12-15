@@ -20,7 +20,7 @@ def test_phone_card_email_name_address():
     text = ("연락처 010-1234-5678, 카드 4111-1111-1111-1111, 메일 a.b@example.com, "
             "김철수 씨가 왔고 주소는 서울특별시 강남구 테헤란로 123입니다")
     m = mask(text)
-    for leaked in ["8311", "4111", "a.b@", "김철수", "테헤란로 123"]:
+    for leaked in ["5678", "4111", "a.b@", "김철수", "테헤란로 123"]:
         assert leaked not in m.text, leaked
     kinds = set(m.kinds())
     assert {"phone", "card", "email", "name", "address"} <= kinds
@@ -55,7 +55,7 @@ def test_ledger_counts_without_storing_text():
     ledger.record_raw("계좌 110-123-456789")
     ledger.record(mask("계좌 110-123-456789"))
     scrubbed, blocked = ledger.scrub_outbound("번호 010-1234-5678 입니다")
-    assert blocked == 1 and "8311" not in scrubbed
+    assert blocked == 1 and "5678" not in scrubbed
     data = ledger.as_dict()
     assert data["raw_chars_stored"] == 0
     assert data["by_kind"]["account"] == 1

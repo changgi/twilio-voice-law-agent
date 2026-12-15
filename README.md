@@ -14,7 +14,7 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 | 사용 API | Twilio ConversationRelay (WebSocket), TwiML `<Connect><ConversationRelay>` |
 | 언어 | 한국어 우선, 영어 통화 자동 전환 |
 | 지식 근거 | 7개 법령 · 45개 조문 (국가법령정보센터 원문) |
-| 테스트 | `pytest` **88 항목 전부 통과** |
+| 테스트 | `pytest` **90 항목 전부 통과** |
 
 ---
 
@@ -64,7 +64,7 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 # 브라우저에서 http://localhost:8000/simulator  → 전화번호 없이 대화
-pytest -q                                        # 88 passed
+pytest -q                                        # 90 passed
 ```
 
 - `/simulator` — 마이크(Chrome/Edge) 또는 텍스트로 대화. 오른쪽 패널에 판정·조문·마스킹 카운터가 실시간으로 뜹니다.
@@ -148,7 +148,7 @@ app/
   outbound.py      아웃바운드 발신(심사자 트리거)
   static/          index.html · simulator.html
 data/kofiu_legal_db.json
-tests/             88 항목
+tests/             90 항목
 scripts/           demo_call.py · screenshot_simulator.py · make_architecture.py
 docs/              architecture.png · simulator.png
 ```

@@ -245,7 +245,7 @@ def _chunks(segment: str) -> List[str]:
     for piece in text.replace(". ", ".\n").split("\n"):
         if not piece:
             continue
-        piece = piece if piece.endswith((".", "?", "!")) else piece + " "
+        piece = piece if piece.endswith(" ") else piece + " "
         if len(buf) + len(piece) <= 60:
             buf += piece
         else:
