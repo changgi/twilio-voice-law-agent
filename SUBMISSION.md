@@ -146,3 +146,23 @@ allowed to use.
 1. Twilio 계정: 대회 등록자 프로모션 코드($25) 요청 → 번호 구매 → Voice webhook을 `https://<host>/twiml`로.
 2. 배포: Render/Fly/Railway 중 하나에 이 저장소 연결(`DEPLOY.md`), `PUBLIC_BASE_URL` 설정.
 3. 녹화: `DEMO_SCRIPT.md` 대로 3분 영상 → YouTube 공개 → Devpost에 링크·번호 기입 → 제출.
+
+---
+
+## Devpost 드래프트 상태 (2026-12-16 00:55 KST 기준)
+
+- 드래프트 URL: https://devpost.com/submit-to/31893-twilio-voice-ai-hackathon/manage/submissions/1350914-voice-aml-desk
+- 표시 상태: **Draft · 2/5 steps done** (마감까지 41일)
+- 저장 완료된 항목
+  - Project overview: 이름 `통화 감독관 (Voice AML Desk)`, 엘리베이터 피치
+  - Project details: `## About the project` 전문(영문, 6,240자), Built with `twilio`
+  - Additional info: Country of Residence `Korea Republic of`, Track **1**, New/Existing `Existed & Updated` + 사유, Submitter Type `Individual`, 기술 요건 설명(ConversationRelay 사용 방식), 스킬 `Significantly`, Twilio 재직 `No`
+- **비어 있는 필수 항목** (외부 준비가 끝나야 채울 수 있음)
+  1. Public code repository URL — 저장소가 아직 비공개
+  2. Working demo / test build URL — 배포 주소 없음
+  3. Phone number 또는 hosted trigger(+자격증명) — Twilio 번호 없음
+  4. 동의 체크박스 2개(성년·참가 가능 지역) — **창기님 본인의 확인 서명 성격이라 대신 체크하지 않았습니다**
+  5. 데모 영상 URL(YouTube) — 녹화 전
+  6. Terms & Official Rules 동의 체크 + `Submit project` — 제출은 창기님 몫
+- 썸네일/갤러리 이미지: `docs/simulator.png`, `docs/architecture.png` (업로드 대기)
+- Built with 태그는 현재 `twilio` 1개. 권장 추가: `conversationrelay`, `python`, `fastapi`, `websockets`, `bm25`
