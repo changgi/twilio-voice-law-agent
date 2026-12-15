@@ -197,6 +197,9 @@ _SUMMARY = ("요약", "정리해", "정리해줘", "문자로", "남겨", "기�
 _IDENTITY = ("누구", "누구세요", "뭐 하는", "소개", "정체", "who are you", "what do you do")
 _CITATION_Q = ("근거", "조문", "법 조항", "어느 법", "몇 조", "citation", "article", "which law")
 _END = ("끊을", "끊어", "그만", "종료", "수고", "감사합니다", "이만", "bye", "hang up", "goodbye")
+_PRIVACY = ("남나요", "남나", "남는", "남습니까", "남기나", "저장되", "저장하", "저장돼",
+            "녹음", "녹취", "기록되", "기록에 남", "privacy", "stored", "store", "recording",
+            "recorded", "keep my")
 _YES = ("네", "예", "응", "맞아", "맞습니다", "그래", "좋아", "해줘", "yes", "yeah", "sure", "ok")
 _NO = ("아니", "아뇨", "아니요", "괜찮", "됐어", "no", "nope")
 
@@ -238,6 +241,9 @@ class ComplianceAgent:
                          or facts.suspicion or facts.new_account or continuation)
         if case_like:
             return await self._case_turn(state, text, extra)
+
+        if self._is(text, _PRIVACY):
+            return self._privacy_answer(state)
 
         if self._is(text, _YES) and state.offered_summary:
             return self._summary_turn(state)
@@ -301,6 +307,18 @@ class ComplianceAgent:
             return self._answer_from_hit(state, hit)
         return Turn(["아직 어떤 거래를 말씀하시는지 확인하지 못했습니다.",
                      "의심스러운 거래 내용을 먼저 말씀해 주시겠어요?"], intent="citation")
+
+    def _privacy_answer(self, state: CallState) -> Turn:
+        """"Does this get kept?"" — answered from what the app actually does, never guessed."""
+        if state.language.startswith("en"):
+            return Turn([
+                "This call is not recorded, and what you say is masked before it reaches the rules.",
+                "Nothing raw is stored: the sentence stays in memory and is discarded when the call ends.",
+            ], intent="privacy")
+        return Turn([
+            "이 통화는 녹음하지 않습니다.",
+            "말씀하신 내용은 메모리에만 있다가 통화가 끝나면 바로 폐기되고, 남는 것은 마스킹 건수와 판단 결과뿐입니다.",
+        ], intent="privacy")
 
     def _law_question(self, state: CallState, text: str) -> Turn:
         hit = self.index.best(text, self.settings.retrieve_threshold)

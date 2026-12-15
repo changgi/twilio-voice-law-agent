@@ -116,3 +116,20 @@ def test_won_formatting():
 def test_llm_disabled_by_default():
     client = LLMClient(Settings())
     assert client.available is False
+
+
+@pytest.mark.asyncio
+async def test_privacy_question_answers_storage_not_an_article(agent):
+    # The demo's 1:05 beat: "계좌번호 ... 이거 남나요?" must answer about retention,
+    # not borrow an unrelated article (it used to quote the Travel Rule).
+    turn = await agent.respond(state(), "계좌번호가 ***-***-******이고 이거 남나요?")
+    assert turn.intent == "privacy"
+    assert "녹음" in turn.text and "폐기" in turn.text
+    assert not turn.citations
+
+
+@pytest.mark.asyncio
+async def test_privacy_question_never_blocks_a_case_verdict(agent):
+    turn = await agent.respond(state(), "현금 2,700만 원인데 이거 저장되나요?")
+    assert turn.intent == "case"
+    assert any("CTR" in v["code"] for v in turn.verdicts)

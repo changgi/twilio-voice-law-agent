@@ -98,7 +98,7 @@ class Masked:
         if not kinds:
             return ""
         joined = ", ".join(dict.fromkeys(kinds))
-        return f"{joined}는 자동으로 가렸습니다. 그대로 이어서 말씀해 주세요."
+        return f"{joined}는 자동으로 가렸습니다. 원문은 저장하지 않습니다."
 
 
 def mask(text: str) -> Masked:
