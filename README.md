@@ -6,6 +6,9 @@
 Twilio Voice AI Hackathon (Track 1: The Voice AI Agent) 출품작입니다.
 Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 맡고, 이 서비스는 "무엇을 말할지"만 결정합니다.
 
+**지금 바로 시험해 볼 수 있습니다** — 전화 **+1 650 252 2401** (미국 로컬 번호, 24시간)
+또는 브라우저에서 https://twilio-voice-law-agent.onrender.com/simulator (번호·로그인 없이 같은 에이전트와 대화)
+
 | | |
 |---|---|
 | 트랙 | Track 1 — The Voice AI Agent |
@@ -14,7 +17,7 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 | 사용 API | Twilio ConversationRelay (WebSocket), TwiML `<Connect><ConversationRelay>` |
 | 언어 | 한국어 우선, 영어 통화 자동 전환 |
 | 지식 근거 | 7개 법령 · 45개 조문 (국가법령정보센터 원문) |
-| 테스트 | `pytest` **90 항목 전부 통과** |
+| 테스트 | `pytest` **92 항목 전부 통과** |
 
 ---
 
@@ -148,7 +151,7 @@ app/
   outbound.py      아웃바운드 발신(심사자 트리거)
   static/          index.html · simulator.html
 data/kofiu_legal_db.json
-tests/             90 항목
+tests/             92 항목
 scripts/           demo_call.py · screenshot_simulator.py · make_architecture.py
 docs/              architecture.png · simulator.png
 ```
