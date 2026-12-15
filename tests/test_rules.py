@@ -1,0 +1,93 @@
+import pytest
+
+from app.rules import (CTR_THRESHOLD, evaluate_text, extract_amounts, extract_facts,
+                       extra_verdicts, parse_korean_number)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("구백만 원", 9_000_000),
+    ("9백만원", 9_000_000),
+    ("2,700만 원", 27_000_000),
+    ("1억2천만원", 120_000_000),
+    ("일억 이천만원", 120_000_000),
+    ("삼천오백만원", 35_000_000),
+    ("500만원", 5_000_000),
+    ("현금 3억", 300_000_000),
+])
+def test_amount_parsing(text, expected):
+    assert extract_amounts(text) == [expected]
+
+
+def test_korean_number_parser():
+    assert parse_korean_number("구백") == 900
+    assert parse_korean_number("삼천오백") == 3500
+    assert parse_korean_number("12,000") == 12000
+
+
+def test_split_cash_case_hits_ctr_and_structuring():
+    facts, verdicts = evaluate_text("현금으로 구백만 원씩 세 번 나눠서 넣었어요")
+    assert facts.count == 3
+    assert facts.cash is True
+    assert facts.effective_total == 27_000_000
+    codes = [v.code for v in verdicts]
+    assert codes[0] == "CTR"
+    assert "CTR_SPLIT" in codes
+    ctr = verdicts[0]
+    assert "특정금융정보법 제4조의2" in ctr.citations
+    assert "30일" in ctr.action
+
+
+def test_below_threshold_gives_guidance_not_report():
+    facts, verdicts = evaluate_text("고객이 현금 500만원을 냈어요")
+    assert verdicts[0].code == "BELOW_THRESHOLD"
+    assert verdicts[0].level == "guidance"
+
+
+def test_nominee_account_triggers_str():
+    facts, verdicts = evaluate_text("신규 계좌로 오천만 원이 들어왔다가 바로 빠져나갔어요 대포통장 같아요")
+    codes = [v.code for v in verdicts]
+    assert "STR" in codes
+    str_v = next(v for v in verdicts if v.code == "STR")
+    assert "특정금융정보법 제4조" in str_v.citations
+
+
+def test_virtual_asset_and_foreign_rules():
+    _, v1 = evaluate_text("가상자산 거래소에서 이상거래가 보입니다")
+    assert any(x.code == "VASP_MONITOR" for x in v1)
+    assert any("가상자산이용자보호법 제12조" in x.citations for x in v1)
+
+    _, v2 = evaluate_text("해외송금을 쪼개서 보냈어요 1억2천만원")
+    assert any(x.code == "FX_REPORT" for x in v2)
+
+
+def test_fraud_and_terror_read_the_wording():
+    fraud = extra_verdicts("보이스피싱 피해 계좌인 것 같아요")
+    assert fraud[0].code == "PAYMENT_SUSPENSION"
+    assert "통신사기피해환급법 제4조" in fraud[0].citations
+    terror = extra_verdicts("제한대상자 명단에 있는 사람과 거래했습니다")
+    assert terror[0].code == "TERROR_LIMIT"
+
+
+def test_every_citation_exists_in_the_database():
+    from app.retrieval import get_index
+
+    index = get_index()
+    samples = [
+        "현금 2,700만원이 하루에 들어왔습니다",
+        "신규 계좌로 오천만 원 대포통장",
+        "1억2천만원 해외송금을 쪼개서",
+        "가상자산 거래소 이상거래",
+        "고객이 500만원 현금",
+    ]
+    for text in samples:
+        _, verdicts = evaluate_text(text)
+        for v in verdicts + extra_verdicts(text):
+            for citation in v.citations:
+                assert index.get(citation) is not None, citation
+
+
+def test_channel_detection():
+    facts = extract_facts("ATM에서 현금 100만원씩 여러 번 넣었어요")
+    assert "atm" in facts.channels
+    assert facts.cash
+    assert facts.split_hint

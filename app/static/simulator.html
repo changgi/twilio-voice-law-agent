@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>통화 감독관 — Voice AML Desk</title>
+<style>
+  :root{
+    --bg:#0b1020; --panel:#141b33; --panel2:#1b2444; --line:#2a3560;
+    --txt:#e8ecf8; --muted:#98a3c7; --accent:#5ad1a5; --accent2:#7aa2ff; --warn:#ffb86b; --bad:#ff7b8a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#1b2a5a 0%,var(--bg) 55%);
+       color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+  .wrap{max-width:1120px;margin:0 auto;padding:28px 20px 60px}
+  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .logo{width:44px;height:44px;border-radius:12px;background:linear-gradient(140deg,var(--accent),var(--accent2));
+        display:grid;place-items:center;font-size:22px}
+  h1{font-size:22px;margin:0}
+  .sub{color:var(--muted);font-size:13px;margin-top:2px}
+  .grid{display:grid;grid-template-columns:1.25fr 1fr;gap:18px;margin-top:22px}
+  @media (max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}
+  .card h2{font-size:14px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:0 0 12px}
+  .callbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  button{font:inherit;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--txt);
+         padding:10px 14px;cursor:pointer;transition:.15s}
+  button:hover{border-color:var(--accent2)}
+  button.primary{background:linear-gradient(140deg,var(--accent),#3fb98d);color:#06231a;border:0;font-weight:700}
+  button.ghost{background:transparent}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .state{font-size:12px;color:var(--muted);margin-left:auto}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#4a5578;margin-right:6px}
+  .dot.on{background:var(--accent);box-shadow:0 0 10px var(--accent)}
+  .transcript{margin-top:14px;height:340px;overflow:auto;display:flex;flex-direction:column;gap:10px;padding-right:4px}
+  .bubble{max-width:86%;padding:10px 12px;border-radius:14px;line-height:1.5;font-size:14.5px;white-space:pre-wrap}
+  .bubble.agent{background:var(--panel2);border:1px solid var(--line);align-self:flex-start}
+  .bubble.user{background:#24345f;align-self:flex-end}
+  .bubble.meta{background:transparent;border:1px dashed var(--line);color:var(--muted);font-size:12.5px;align-self:center}
+  .row{display:flex;gap:8px;margin-top:12px}
+  input[type=text]{flex:1;background:#0e1530;border:1px solid var(--line);border-radius:10px;color:var(--txt);
+                   padding:11px 12px;font:inherit}
+  .quick{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .quick button{font-size:12.5px;padding:8px 10px}
+  .chip{display:inline-block;padding:4px 9px;border-radius:999px;font-size:12px;margin:3px 4px 0 0;
+        border:1px solid var(--line);background:#0e1530}
+  .chip.report{border-color:var(--bad);color:#ffd0d6}
+  .chip.review{border-color:var(--warn);color:#ffe2bf}
+  .chip.guidance{border-color:var(--accent2);color:#cfe0ff}
+  .kv{display:grid;grid-template-columns:96px 1fr;gap:6px 10px;font-size:13px;margin-top:6px}
+  .kv div:nth-child(odd){color:var(--muted)}
+  .cite{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:#bfe9d8}
+  .note{font-size:12px;color:var(--muted);line-height:1.6;margin-top:12px}
+  .mic.rec{background:linear-gradient(140deg,#ff7b8a,#ff5c72);color:#2a0710;border:0;font-weight:700}
+  .hidden{display:none}
+  footer{margin-top:26px;color:var(--muted);font-size:12px;line-height:1.7}
+  a{color:var(--accent2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">☎</div>
+    <div>
+      <h1>통화 감독관 <span style="color:var(--muted);font-weight:400">Voice AML Desk</span></h1>
+      <div class="sub">의심거래 판단을 통화 한 번으로 — 근거 조문 인용 · 개인정보 즉시 마스킹 · 원문 0바이트</div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>통화</h2>
+      <div class="callbar">
+        <button id="start" class="primary">통화 시작</button>
+        <button id="mic" class="mic" disabled>🎙 말하기</button>
+        <button id="hangup" class="ghost" disabled>종료</button>
+        <span class="state"><span id="dot" class="dot"></span><span id="status">대기 중</span></span>
+      </div>
+
+      <div id="transcript" class="transcript">
+        <div class="bubble meta">통화 시작을 누르면 상담원이 먼저 인사합니다. 마이크가 없으면 아래에 글로 입력하세요.</div>
+      </div>
+
+      <div class="row">
+        <input id="text" type="text" placeholder="예: 손님이 현금으로 구백만 원씩 세 번 나눠서 넣었는데 보고해야 하나요?" disabled/>
+        <button id="send" disabled>보내기</button>
+      </div>
+
+      <div class="quick" id="quick">
+        <button data-say="손님이 현금으로 구백만 원씩 세 번 나눠서 넣었는데 어떻게 해야 하나요?">현금 900만원 × 3회</button>
+        <button data-say="신규 계좌로 오천만 원이 들어왔다가 바로 빠져나갔어요 대포통장 같아요">신규계좌 5천만원</button>
+        <button data-say="가상자산 거래소에서 이상거래가 보이면 어디에 보고하나요?">가상자산 이상거래</button>
+        <button data-say="보이스피싱 피해 계좌인 것 같아요">보이스피싱 지급정지</button>
+        <button data-say="오늘 점심 뭐 먹을까요?">범위 밖 질문</button>
+      </div>
+
+      <div class="row" style="margin-top:10px">
+        <button data-dtmf="1" class="ghost">1 요약</button>
+        <button data-dtmf="2" class="ghost">2 실무자 연결</button>
+        <button data-dtmf="3" class="ghost">3 종료</button>
+      </div>
+
+      <div class="note">
+        실제 전화는 Twilio 번호로 걸면 같은 두뇌가 받습니다. 이 화면은 번호 없이 시연·녹화할 수 있는 시뮬레이터이고,
+        브라우저 음성인식(Chrome/Edge)이 없으면 글로 입력하면 됩니다. 음성은 브라우저 안에서만 합성됩니다.
+      </div>
+    </section>
+
+    <aside>
+      <section class="card">
+        <h2>판단 패널</h2>
+        <div id="verdicts" style="min-height:26px"><span class="chip">아직 판단 없음</span></div>
+        <div class="kv" id="facts"></div>
+        <div style="margin-top:10px" id="cites"></div>
+      </section>
+      <section class="card" style="margin-top:16px">
+        <h2>개인정보 처리</h2>
+        <div class="kv">
+          <div>마스킹</div><div id="masked">0건</div>
+          <div>원문 저장</div><div>0 bytes (통화 종료 시 메모리 폐기)</div>
+          <div>지식 근거</div><div>7개 법령 · 45개 조문</div>
+        </div>
+        <div class="note">말씀하신 계좌·주민번호·전화번호는 규칙 엔진과 모델에 닿기 전에 마스킹됩니다. 화면에 보이는 것도 마스킹된 문장입니다.</div>
+      </section>
+    </aside>
+  </div>
+
+  <footer>
+    <b>안내</b> — 이 상담은 1차 판단 보조이며 법적 판단이 아닙니다. 최종 보고 여부는 기관의 준법감시 절차로 결정해 주세요.
+    조문 출처: 국가법령정보센터 원문(<span class="cite">kofiu_legal_db.json</span>, 7개 법령 45개 조문).
+    <br/>API: <a href="/health">/health</a> · <a href="/stats">/stats</a> · <a href="/twiml">/twiml</a>
+  </footer>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const transcript = $('#transcript');
+let ws = null, speaking = false, recog = null, maskCount = 0, started = false;
+
+function addBubble(text, cls){
+  const b = document.createElement('div');
+  b.className = 'bubble ' + cls;
+  b.textContent = text;
+  transcript.appendChild(b);
+  transcript.scrollTop = transcript.scrollHeight;
+  return b;
+}
+function setStatus(t){ $('#status').textContent = t; }
+function speak(text, lang='ko-KR'){
+  if(!('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang; u.rate = 1.02; u.pitch = 1.0;
+  const ko = speechSynthesis.getVoices().find(v => v.lang && v.lang.startsWith('ko'));
+  if(lang.startsWith('ko') && ko) u.voice = ko;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+function renderTurn(t){
+  const v = $('#verdicts'); v.innerHTML = '';
+  if(!t.verdicts || !t.verdicts.length){
+    v.innerHTML = '<span class="chip">판단 없음</span>';
+  } else {
+    t.verdicts.forEach(x => {
+      const c = document.createElement('span');
+      c.className = 'chip ' + (x.level||'guidance');
+      c.textContent = x.label;
+      c.title = x.basis + ' / ' + x.action;
+      v.appendChild(c);
+    });
+  }
+  const f = t.facts || {};
+  const rows = [
+    ['금액', f.effective_total ? f.effective_total.toLocaleString() + '원' : '-'],
+    ['건수', f.count ?? '-'],
+    ['현금', f.cash ? '예' : '아니오'],
+    ['채널', (f.channels||[]).join(', ') || '-'],
+    ['판단', t.intent || '-'],
+  ];
+  $('#facts').innerHTML = rows.map(([k,val]) => `<div>${k}</div><div>${val}</div>`).join('');
+  const cites = (t.citations||[]).map(c => `<span class="chip cite">${c}</span>`).join('');
+  $('#cites').innerHTML = cites ? '<div style="font-size:12px;color:var(--muted)">근거 조문</div>' + cites : '';
+}
+
+$('#start').onclick = () => {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/simulator/ws`);
+  ws.onopen = () => {
+    started = true;
+    $('#start').disabled = true; $('#mic').disabled = false; $('#hangup').disabled = false;
+    $('#text').disabled = false; $('#send').disabled = false;
+    $('#dot').classList.add('on'); setStatus('통화 중');
+  };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if(m.kind === 'greeting'){
+      addBubble(m.text, 'agent'); speak(m.text); setStatus('상담원 발화 중');
+    } else if(m.kind === 'user'){
+      addBubble(m.text, 'user');
+      if(m.masked && m.masked.length){ maskCount += m.masked.length; $('#masked').textContent = maskCount + '건 (' + m.masked.map(x=>x.kind).join(', ') + ')'; }
+    } else if(m.kind === 'token'){
+      if(m.last){ speaking = false; setStatus('듣는 중'); }
+      else { speaking = true; }
+      const last = transcript.lastElementChild;
+      if(last && last.classList.contains('agent') && last.dataset.streaming === '1'){
+        last.textContent += m.token;
+      } else {
+        const b = addBubble(m.token, 'agent'); b.dataset.streaming = '1';
+        b.addEventListener('animationend', ()=> b.dataset.streaming = '0');
+        setTimeout(()=> b.dataset.streaming = '0', 400);
+        speak(m.token);
+      }
+      transcript.scrollTop = transcript.scrollHeight;
+    } else if(m.kind === 'turn'){
+      renderTurn(m);
+      if(m.summary){ window.__lastSummary = m.summary; }
+    } else if(m.kind === 'end'){
+      addBubble('통화가 종료되었습니다.' + (m.handoff ? ' (handoff: ' + m.handoff + ')' : ''), 'meta');
+      setStatus('종료'); hangupUI();
+    } else if(m.kind === 'language'){
+      addBubble('언어 전환: ' + m.tts, 'meta');
+    }
+  };
+  ws.onclose = () => { setStatus('연결 종료'); hangupUI(); };
+};
+
+function hangupUI(){
+  $('#start').disabled = false; $('#mic').disabled = true; $('#hangup').disabled = true;
+  $('#text').disabled = true; $('#send').disabled = true;
+  $('#dot').classList.remove('on');
+  if('speechSynthesis' in window) speechSynthesis.cancel();
+}
+
+function send(text){
+  if(!ws || ws.readyState !== 1 || !text.trim()) return;
+  if('speechSynthesis' in window) speechSynthesis.cancel();
+  ws.send(JSON.stringify({type:'user', text}));
+  $('#text').value = '';
+}
+$('#send').onclick = () => send($('#text').value);
+$('#text').addEventListener('keydown', e => { if(e.key === 'Enter') send($('#text').value); });
+$('#quick').addEventListener('click', e => {
+  const t = e.target.closest('button'); if(!t || !started) return; send(t.dataset.say);
+});
+document.querySelectorAll('[data-dtmf]').forEach(b => b.onclick = () => {
+  if(ws && ws.readyState === 1) ws.send(JSON.stringify({type:'dtmf', digit:b.dataset.dtmf}));
+});
+$('#hangup').onclick = () => {
+  if(ws && ws.readyState === 1) ws.send(JSON.stringify({type:'dtmf', digit:'3'}));
+  setTimeout(()=>{ if(ws) ws.close(); }, 1200);
+};
+
+// Web Speech API mic (Chrome/Edge). Falls back to the text box everywhere else.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+$('#mic').onclick = () => {
+  if(!SR){ addBubble('이 브라우저는 음성인식을 지원하지 않습니다. 글로 입력해 주세요.', 'meta'); return; }
+  if(recog && $('#mic').classList.contains('rec')){
+    recog.stop(); return;
+  }
+  recog = new SR();
+  recog.lang = 'ko-KR'; recog.interimResults = true; recog.continuous = false;
+  recog.onstart = () => { $('#mic').classList.add('rec'); $('#mic').textContent = '⏹ 인식 중'; };
+  recog.onend = () => { $('#mic').classList.remove('rec'); $('#mic').textContent = '🎙 말하기'; };
+  recog.onresult = ev => {
+    const text = Array.from(ev.results).map(r => r[0].transcript).join(' ').trim();
+    $('#text').value = text;
+    if(ev.results[ev.results.length - 1].isFinal) send(text);
+  };
+  recog.onerror = () => { $('#mic').classList.remove('rec'); $('#mic').textContent = '🎙 말하기'; };
+  recog.start();
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+NOTICE — data and third-party material
+
+1. Korean statutes (data/kofiu_legal_db.json)
+   The article text is taken from the National Law Information Center
+   (국가법령정보센터, https://www.law.go.kr), which publishes Korean statutes as
+   public material. Each article carries `quote: true` when the text is copied
+   verbatim and `quote: false` when it is a summary; summaries are for guidance
+   only and should be checked against the current official text before any
+   reporting decision. Delegated amounts (e.g. the KRW 10,000,000 cash-reporting
+   threshold) reflect the enforcement decree in force at the time of writing and
+   may change.
+
+2. Twilio
+   Twilio, ConversationRelay, Media Streams and Elastic SIP Trunking are
+   trademarks of Twilio Inc. This project uses the ConversationRelay WebSocket
+   protocol as documented at https://www.twilio.com/docs/voice/conversationrelay.
+
+3. Fonts
+   The architecture diagram uses Noto Sans KR (SIL Open Font License) when the
+   font is present on the build machine; otherwise it falls back to the default
+   matplotlib font.
+
+4. Prior work
+   The rule engine and the statute database were adapted from the author's
+   earlier KoFIU work harness (`kofiu-harness`, 2026-12). The voice layer,
+   masking, retrieval, protocol handling, session state machine, tests, and all
+   documentation in this repository were written for the Twilio Voice AI
+   Hackathon submission period (after 2026-12-01).

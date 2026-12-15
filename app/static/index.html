@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>통화 감독관 — Voice AML Desk</title>
+<style>
+  body{margin:0;background:#0b1020;color:#e8ecf8;font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;line-height:1.7}
+  .wrap{max-width:860px;margin:0 auto;padding:48px 22px 80px}
+  h1{font-size:28px;margin:0 0 6px}
+  .tag{color:#5ad1a5;font-weight:700;letter-spacing:.06em;font-size:12px;text-transform:uppercase}
+  .lead{color:#b8c2e0;font-size:17px;margin:14px 0 26px}
+  a.btn{display:inline-block;background:linear-gradient(140deg,#5ad1a5,#3fb98d);color:#06231a;font-weight:700;
+        text-decoration:none;padding:13px 20px;border-radius:12px}
+  .card{background:#141b33;border:1px solid #2a3560;border-radius:16px;padding:20px;margin-top:18px}
+  .card h2{font-size:14px;text-transform:uppercase;letter-spacing:.05em;color:#98a3c7;margin:0 0 10px}
+  code{background:#0e1530;padding:2px 6px;border-radius:6px;font-size:13px}
+  ul{margin:8px 0 0 18px;padding:0}
+  li{margin:4px 0}
+  .muted{color:#98a3c7;font-size:13.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="tag">Twilio Voice AI Hackathon · Track 1 · Voice AI Agent</div>
+  <h1>통화 감독관 <span class="muted">Voice AML Desk</span></h1>
+  <p class="lead">
+    의심스러운 거래를 <b>전화로 90초 안에</b> 1차 판단합니다.
+    금액·형태·정황을 듣고 고액현금거래(CTR)·의심거래보고(STR)·고객확인(CDD) 중 무엇이 걸리는지 말해 주고,
+    <b>근거 조문을 정확히 인용</b>하며, 통화 중 나온 계좌·주민번호·전화번호는 <b>즉시 마스킹</b>하고 원문은 저장하지 않습니다.
+  </p>
+  <a class="btn" href="/simulator">브라우저에서 통화해 보기 →</a>
+
+  <div class="card">
+    <h2>무엇을 하나</h2>
+    <ul>
+      <li>전화 한 통으로 거래 정황(금액·횟수·채널·명의)을 듣고 필요한 것만 되묻습니다.</li>
+      <li>결정론 규칙 엔진이 CTR/STR/CDD/EDD/가상자산/외국환 판단을 계산합니다 — 계산은 코드, 말은 모델.</li>
+      <li>답변은 7개 법령 45개 조문에서만 인용합니다. 근거가 없으면 지어내지 않고 <b>기권</b>합니다.</li>
+      <li>주민번호·계좌·카드·전화·이메일·이름·주소를 마스킹한 뒤에만 엔진과 모델에 전달합니다.</li>
+      <li>끼어들기(barge-in), 침묵 감지, 재연결 세션 복원, DTMF 메뉴까지 실제 통화 품질을 맞췄습니다.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>심사자를 위한 접속</h2>
+    <ul>
+      <li>전화: <code>+82 …</code> (제출 시 프로젝트 번호 기재)</li>
+      <li>아웃바운드 트리거: <code>POST /api/call</code> — <code>{"to":"+8210…"}</code> (비밀번호 보호)</li>
+      <li>브라우저 시뮬레이터: <code>/simulator</code> — 전화번호 없이 같은 두뇌와 대화</li>
+      <li>상태: <code>/health</code> · <code>/stats</code></li>
+    </ul>
+  </div>
+
+  <p class="muted" style="margin-top:22px">
+    1차 판단 보조이며 법적 판단이 아닙니다. 조문 출처는 국가법령정보센터 원문입니다.
+  </p>
+</div>
+</body>
+</html>

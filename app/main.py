@@ -1,0 +1,256 @@
+"""Voice AML Desk — FastAPI application.
+
+Endpoints
+---------
+GET  /                 service card (what this is, how to call it)
+GET  /simulator        browser call simulator (talk without a phone line)
+WS   /ws               Twilio ConversationRelay endpoint
+GET/POST /twiml        TwiML that attaches the call to ConversationRelay
+POST /api/call         hosted outbound trigger (password protected)
+GET  /health           liveness
+GET  /stats            aggregate, non-identifying counters
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+import uuid
+from pathlib import Path
+from typing import Any, Dict
+
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+
+from . import privacy, protocol, twiml
+from .agent import ComplianceAgent
+from .config import profile, settings
+from .outbound import place_outbound_call, twiml_url_for
+from .session import CallSession, SessionStore, Stats
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger("voice-aml")
+
+app = FastAPI(title="Voice AML Desk", version="1.0.0",
+              description="Privacy-first Korean AML compliance hotline on Twilio ConversationRelay")
+
+agent = ComplianceAgent(settings)
+stats = Stats()
+store = SessionStore()
+LEDGER = privacy.PrivacyLedger()
+STATIC = Path(__file__).resolve().parent / "static"
+
+
+def _ws_url() -> str:
+    base = settings.public_base_url
+    if base.startswith("https://"):
+        return "wss://" + base[len("https://"):] + "/ws"
+    if base.startswith("http://"):
+        return "ws://" + base[len("http://"):] + "/ws"
+    return base + "/ws"
+
+
+def _twiml_response(parameters: Dict[str, str] | None = None) -> PlainTextResponse:
+    xml = twiml.build_twiml(
+        wss_url=_ws_url(),
+        welcome_greeting=settings.welcome_greeting,
+        language=settings.language,
+        tts_provider=settings.tts_provider,
+        voice=settings.voice,
+        transcription_provider=settings.transcription_provider,
+        speech_model=settings.speech_model,
+        speech_timeout_ms=settings.speech_timeout_ms,
+        parameters=parameters or {},
+    )
+    return PlainTextResponse(xml, media_type="application/xml")
+
+
+async def _form(request: Request) -> Dict[str, str]:
+    if request.method == "POST":
+        form = await request.form()
+        return {k: str(v) for k, v in form.items()}
+    return dict(request.query_params)
+
+
+def _signature_ok(request: Request, params: Dict[str, str]) -> bool:
+    if not settings.require_signature:
+        return True
+    from . import signature as sig
+    url = str(request.url)
+    provided = request.headers.get("X-Twilio-Signature")
+    return sig.validate(settings.twilio_auth_token, url, params, provided)
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index() -> str:
+    page = STATIC / "index.html"
+    return page.read_text(encoding="utf-8")
+
+
+@app.get("/simulator", response_class=HTMLResponse)
+async def simulator() -> str:
+    return (STATIC / "simulator.html").read_text(encoding="utf-8")
+
+
+@app.get("/health")
+async def health() -> Dict[str, Any]:
+    return {"ok": True, "service": "voice-aml-desk", "version": app.version,
+            "ws_url": _ws_url(), "sessions": len(store)}
+
+
+@app.get("/stats")
+async def get_stats() -> Dict[str, Any]:
+    return {"stats": stats.as_dict(), "privacy": LEDGER.as_dict(),
+            "knowledge": {"statutes": 7, "articles": len(agent.index.articles),
+                          "source": "국가법령정보센터 원문 (kofiu_legal_db.json)"},
+            "llm_enabled": agent.llm.available}
+
+
+@app.api_route("/twiml", methods=["GET", "POST"])
+async def twiml_endpoint(request: Request):
+    params = await _form(request)
+    if not _signature_ok(request, params):
+        log.warning("rejected unsigned /twiml request")
+        raise HTTPException(status_code=403, detail="invalid signature")
+    return _twiml_response({"tenant": params.get("tenant", "default"),
+                            "channel": params.get("channel", "pstn")})
+
+
+@app.post("/api/call")
+async def outbound_trigger(request: Request,
+                           x_trigger_password: str | None = Header(default=None)):
+    if not settings.trigger_password:
+        raise HTTPException(status_code=503, detail="trigger disabled")
+    if not x_trigger_password or not secrets.compare_digest(x_trigger_password, settings.trigger_password):
+        raise HTTPException(status_code=401, detail="bad trigger password")
+    body = await request.json()
+    to_number = str(body.get("to", "")).strip()
+    result = await place_outbound_call(
+        account_sid=settings.twilio_account_sid,
+        auth_token=settings.twilio_auth_token,
+        from_number=settings.twilio_from_number,
+        to_number=to_number,
+        twiml_url=twiml_url_for(settings.public_base_url),
+    )
+    return JSONResponse(result.__dict__, status_code=200 if result.ok else 502)
+
+
+@app.websocket("/ws")
+async def conversation_relay(ws: WebSocket) -> None:
+    await ws.accept()
+    if settings.require_signature:
+        from . import signature as sig
+        provided = ws.headers.get("X-Twilio-Signature")
+        if not sig.validate(settings.twilio_auth_token, _ws_url(), None, provided):
+            log.warning("rejected unsigned websocket handshake")
+            await ws.close(code=1008)
+            return
+
+    call_sid = "unknown"
+    session: CallSession | None = None
+
+    async def send(msg: Dict[str, Any]) -> None:
+        await ws.send_text(protocol.dumps(msg))
+
+    try:
+        while True:
+            raw = await ws.receive_text()
+            try:
+                msg = protocol.parse_inbound(raw)
+            except protocol.ProtocolError as exc:
+                log.info("bad inbound message: %s", exc)
+                continue
+            if msg["type"] == "setup":
+                call_sid = str(msg.get("callSid") or msg.get("sessionId") or "unknown")
+                existing = store.get(call_sid) if msg.get("connectionType") == "reconnect" else None
+                if existing is not None:
+                    existing.send = send
+                    session = existing
+                    log.info("resumed session %s after reconnect", call_sid)
+                else:
+                    session = CallSession(call_sid, send, agent, settings, stats)
+                    store.put(session)
+                await session.on_setup(msg)
+                continue
+            if session is None:
+                continue
+            await session.handle(msg)
+            if session.closed:
+                store.drop(call_sid)
+                break
+    except WebSocketDisconnect:
+        log.info("websocket closed for %s", call_sid)
+    finally:
+        if session is not None:
+            LEDGER.masked_total += session.ledger.masked_total
+            LEDGER.outbound_leaks_blocked += session.ledger.outbound_leaks_blocked
+            LEDGER.raw_chars_received += session.ledger.raw_chars_received
+            for kind, count in session.ledger.by_kind.items():
+                LEDGER.by_kind[kind] = LEDGER.by_kind.get(kind, 0) + count
+            # Nothing about this call is persisted; the in-memory state is held
+            # briefly only so a reconnect can resume it, then it is dropped.
+            if session.closed:
+                store.drop(call_sid)
+            else:
+                store.schedule_drop(call_sid)
+
+
+@app.websocket("/simulator/ws")
+async def simulator_ws(ws: WebSocket) -> None:
+    """Browser stand-in for a phone line: same brain, no Twilio account."""
+    await ws.accept()
+    sid = "SIM" + uuid.uuid4().hex[:12]
+    turn_meta: Dict[str, Any] = {}
+
+    async def send(msg: Dict[str, Any]) -> None:
+        if msg.get("type") == "text":
+            await ws.send_json({"kind": "token", "token": msg.get("token", ""),
+                                "last": bool(msg.get("last"))})
+        elif msg.get("type") == "end":
+            await ws.send_json({"kind": "end",
+                                "handoff": msg.get("handoffData", "")})
+        elif msg.get("type") == "language":
+            await ws.send_json({"kind": "language", "tts": msg.get("ttsLanguage")})
+
+    session = CallSession(sid, send, agent, settings, stats)
+
+    async def on_turn(turn) -> None:
+        turn_meta.clear()
+        turn_meta.update({
+            "intent": turn.intent,
+            "citations": turn.citations or list(session.state.citations),
+            "verdicts": turn.verdicts or [v.as_dict() for v in session.state.verdicts],
+            "facts": turn.facts or session.state.facts.as_dict(),
+            "summary": turn.summary,
+            "needs": turn.needs,
+            "model_used": turn.model_used,
+        })
+        await ws.send_json({"kind": "turn", **turn_meta})
+
+    session.on_turn = on_turn
+    await session.on_setup({"sessionId": sid, "customParameters": {"tenant": "simulator"}})
+    await ws.send_json({"kind": "greeting", "text": settings.welcome_greeting})
+
+    try:
+        while True:
+            data = await ws.receive_json()
+            kind = data.get("type")
+            if kind == "user":
+                text = str(data.get("text", ""))
+                masked = privacy.mask(text)
+                await ws.send_json({"kind": "user", "text": masked.text,
+                                    "masked": [f.as_dict() for f in masked.findings]})
+                await session.handle({"type": "prompt", "voicePrompt": text, "last": True})
+            elif kind == "dtmf":
+                await session.handle({"type": "dtmf", "digit": str(data.get("digit", ""))})
+            elif kind == "interrupt":
+                await session.handle({"type": "interrupt", "utteranceUntilInterrupt": ""})
+            elif kind == "ping":
+                await ws.send_json({"kind": "pong"})
+            if session.closed:
+                break
+    except WebSocketDisconnect:
+        pass
+    finally:
+        store.drop(sid)

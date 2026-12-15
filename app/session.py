@@ -1,0 +1,295 @@
+"""One live phone call.
+
+Responsibilities that judges actually hear:
+
+* stream TTS tokens instead of one blob (lower time-to-first-audio);
+* stop talking the moment the caller interrupts (`interrupt` message);
+* ask "are you still there?" when the caller goes quiet (silence timer, since
+  ConversationRelay sends no prompt when nobody speaks);
+* keep the case alive across a WebSocket drop (`applicationReconnect`);
+* take DTMF input for the summary / human handoff / hang-up menu;
+* mask every word the caller says and every word the agent says.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable, Dict, List, Optional
+
+from . import privacy, protocol
+from .agent import CallState, ComplianceAgent, Turn
+from .config import Settings
+
+Sender = Callable[[Dict[str, object]], Awaitable[None]]
+
+
+@dataclass
+class Stats:
+    calls: int = 0
+    turns: int = 0
+    abstains: int = 0
+    interrupts: int = 0
+    handoffs: int = 0
+    model_turns: int = 0
+    first_token_ms: List[float] = field(default_factory=list)
+
+    def add_latency(self, ms: float) -> None:
+        self.first_token_ms.append(round(ms, 1))
+        del self.first_token_ms[:-200]
+
+    def as_dict(self) -> Dict[str, object]:
+        lat = sorted(self.first_token_ms)
+        p50 = lat[len(lat) // 2] if lat else None
+        p95 = lat[min(len(lat) - 1, int(len(lat) * 0.95))] if lat else None
+        return {
+            "calls": self.calls,
+            "turns": self.turns,
+            "abstains": self.abstains,
+            "interrupts": self.interrupts,
+            "handoffs": self.handoffs,
+            "model_turns": self.model_turns,
+            "turns_measured": len(lat),
+            "first_token_ms_p50": p50,
+            "first_token_ms_p95": p95,
+        }
+
+
+class CallSession:
+    def __init__(self, call_sid: str, send: Sender, agent: ComplianceAgent,
+                 settings: Settings, stats: Stats) -> None:
+        self.call_sid = call_sid
+        self.send = send
+        self.agent = agent
+        self.settings = settings
+        self.stats = stats
+        self.state = CallState(call_sid=call_sid, language=settings.language)
+        self.ledger = privacy.PrivacyLedger()
+        self.closed = False
+        self._speech: Optional[asyncio.Task] = None
+        self._silence: Optional[asyncio.Task] = None
+        self._stop_speaking = asyncio.Event()
+        self.custom_parameters: Dict[str, str] = {}
+        self.started_at = time.time()
+        self.on_turn: Optional[Callable[[Turn], Awaitable[None]]] = None
+
+    # -- lifecycle -------------------------------------------------------
+    async def on_setup(self, msg: Dict[str, object]) -> None:
+        self.custom_parameters = dict(msg.get("customParameters") or {})
+        tenant = self.custom_parameters.get("tenant")
+        if tenant:
+            # The tenant id is not personal data and lets one deployment serve
+            # several institutions; it is never spoken back.
+            self.state.history_masked.append(f"[tenant:{tenant}]")
+        self.stats.calls += 1
+
+    async def handle(self, msg: Dict[str, object]) -> None:
+        kind = msg.get("type")
+        if kind == "prompt":
+            await self._on_prompt(msg)
+        elif kind == "dtmf":
+            await self._on_dtmf(str(msg.get("digit")))
+        elif kind == "interrupt":
+            await self._on_interrupt(msg)
+        elif kind == "error":
+            # Provider errors (64111/64112) are transient: acknowledge, stay on
+            # the call, and let the caller continue.
+            self._cancel_silence()
+        elif kind == "info":
+            pass
+
+    # -- inbound speech --------------------------------------------------
+    async def _on_prompt(self, msg: Dict[str, object]) -> None:
+        self._cancel_silence()
+        if self.closed:
+            return
+        raw = str(msg.get("voicePrompt") or "")
+        masked = privacy.mask(raw)
+        self.ledger.record_raw(raw)
+        self.ledger.record(masked)
+        self.stats.turns += 1
+
+        notice = ""
+        if masked.findings:
+            notice = masked.spoken_notice()
+
+        started = time.perf_counter()
+        turn = await self.agent.respond(self.state, masked.text)
+        if turn.intent == "unknown":
+            self.stats.abstains += 1
+        if turn.model_used:
+            self.stats.model_turns += 1
+        if turn.handoff:
+            self.stats.handoffs += 1
+        if self.on_turn is not None:
+            try:
+                await self.on_turn(turn)
+            except Exception:
+                pass
+
+        if turn.language:
+            await self.send(protocol.language(tts_language=turn.language,
+                                              transcription_language=turn.language))
+        if notice:
+            turn.segments = [notice] + turn.segments
+        if turn.summary:
+            # keep the summary for the DTMF menu but never speak it in full here
+            self.state.summary_requested = False
+
+        await self._speak(turn, started)
+        if turn.handoff:
+            await self.send(protocol.end(handoff=turn.handoff))
+            self.closed = True
+        elif turn.close:
+            await self.send(protocol.end())
+            self.closed = True
+
+    async def _on_interrupt(self, msg: Dict[str, object]) -> None:
+        self.stats.interrupts += 1
+        self._stop_speaking.set()
+        if self._speech and not self._speech.done():
+            self._speech.cancel()
+        partial = str(msg.get("utteranceUntilInterrupt") or "")
+        if partial:
+            self.state.history_masked.append(f"[interrupted at {len(privacy.mask(partial).text)} chars]")
+
+    async def _on_dtmf(self, digit: str) -> None:
+        if digit == "1":
+            turn = self.agent._summary_turn(self.state)
+            await self._speak(turn, time.perf_counter())
+        elif digit == "2":
+            turn = self.agent._handoff(self.state)
+            await self._speak(turn, time.perf_counter())
+            await self.send(protocol.end(handoff=turn.handoff or {"reason": "human_handoff"}))
+            self.closed = True
+        elif digit == "3":
+            turn = self.agent._goodbye(self.state)
+            await self._speak(turn, time.perf_counter())
+            await self.send(protocol.end())
+            self.closed = True
+        elif digit == "0":
+            await self._speak(Turn(["무엇을 도와드릴까요? 의심 거래 내용을 말씀해 주세요."], intent="menu"),
+                              time.perf_counter())
+
+    # -- outbound speech -------------------------------------------------
+    async def _speak(self, turn: Turn, started: float) -> None:
+        self._stop_speaking.clear()
+        segments = [s for s in turn.segments if s and s.strip()]
+        if not segments:
+            return
+        self._speech = asyncio.create_task(self._stream(segments, started))
+        try:
+            await self._speech
+        except asyncio.CancelledError:
+            return
+        self._start_silence()
+
+    async def _stream(self, segments: List[str], started: float) -> None:
+        first = True
+        for si, segment in enumerate(segments):
+            chunks = _chunks(segment)
+            for ci, chunk in enumerate(chunks):
+                if self._stop_speaking.is_set():
+                    return
+                safe, blocked = self.ledger.scrub_outbound(chunk)
+                if blocked:
+                    # Nothing personal may be spoken back, even if a template
+                    # once contained it.
+                    safe = "개인정보는 가려서 안내합니다."
+                is_last = si == len(segments) - 1 and ci == len(chunks) - 1
+                try:
+                    await self.send(protocol.text(safe + " ", last=is_last))
+                except Exception:
+                    return
+                if first:
+                    self.stats.add_latency((time.perf_counter() - started) * 1000)
+                    first = False
+                # A tiny gap keeps TTS natural without adding audible latency
+                # after the first token.
+                await asyncio.sleep(0.02)
+
+    # -- silence ---------------------------------------------------------
+    def _start_silence(self) -> None:
+        self._cancel_silence()
+        self._silence = asyncio.create_task(self._silence_watch())
+
+    def _cancel_silence(self) -> None:
+        if self._silence and not self._silence.done():
+            self._silence.cancel()
+        self._silence = None
+
+    async def _silence_watch(self) -> None:
+        try:
+            await asyncio.sleep(self.settings.silence_timeout_s)
+        except asyncio.CancelledError:
+            return
+        if self.closed:
+            return
+        prompt = "계속 계시나요? 거래 금액이나 방법을 말씀해 주시면 바로 판단해 드리겠습니다."
+        if self.state.language.startswith("en"):
+            prompt = "Are you still there? Tell me the amount and how it was paid."
+        await self._speak(Turn([prompt], intent="silence"), time.perf_counter())
+
+
+def _chunks(segment: str) -> List[str]:
+    """Small TTS chunks; the first one carries the latency that matters."""
+    text = segment.strip()
+    if not text:
+        return []
+    if len(text) <= 24:
+        return [text]
+    parts: List[str] = []
+    buf = ""
+    for piece in text.replace(". ", ".\n").split("\n"):
+        if not piece:
+            continue
+        piece = piece if piece.endswith((".", "?", "!")) else piece + " "
+        if len(buf) + len(piece) <= 60:
+            buf += piece
+        else:
+            if buf:
+                parts.append(buf.strip())
+            buf = piece
+    if buf.strip():
+        parts.append(buf.strip())
+    return parts
+
+
+class SessionStore:
+    """Keeps call state across a reconnect (``applicationReconnect=true``)."""
+
+    def __init__(self) -> None:
+        self._by_sid: Dict[str, CallSession] = {}
+
+    def put(self, session: CallSession) -> None:
+        self._by_sid[session.call_sid] = session
+        if len(self._by_sid) > 500:
+            for key in list(self._by_sid)[:100]:
+                self._by_sid.pop(key, None)
+
+    def get(self, call_sid: str) -> Optional[CallSession]:
+        return self._by_sid.get(call_sid)
+
+    def drop(self, call_sid: str) -> None:
+        self._by_sid.pop(call_sid, None)
+
+    def schedule_drop(self, call_sid: str, delay: float = 20.0) -> None:
+        """Keep the case for a moment after a drop so a reconnect can resume it.
+
+        Twilio's ``applicationReconnect`` replays buffered events into a *new*
+        socket for the same callSid; dropping the state the instant the socket
+        closes would lose the caller's facts.
+        """
+        async def _later() -> None:
+            await asyncio.sleep(delay)
+            self._by_sid.pop(call_sid, None)
+
+        try:
+            asyncio.get_running_loop().create_task(_later())
+        except RuntimeError:
+            self._by_sid.pop(call_sid, None)
+
+    def __len__(self) -> int:
+        return len(self._by_sid)
