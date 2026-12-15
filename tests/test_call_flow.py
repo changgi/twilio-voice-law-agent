@@ -44,6 +44,20 @@ def test_twiml_endpoint(client):
     assert re.search(r'language="ko-KR"', resp.text)
 
 
+def test_twiml_endpoint_accepts_twilios_form_post(client):
+    """Twilio posts application/x-www-form-urlencoded; Starlette needs python-multipart for it."""
+    resp = client.post("/twiml", data={
+        "From": "+16502522401", "To": "+16502522401", "CallSid": "CAform-post",
+    })
+    assert resp.status_code == 200
+    assert "ConversationRelay" in resp.text
+
+
+def test_form_parser_dependency_is_installed():
+    """Guards the deployment: without the parser every inbound call would 500."""
+    import multipart  # noqa: F401
+
+
 def test_outbound_trigger_disabled_without_password(client):
     resp = client.post("/api/call", json={"to": "+821012345678"})
     assert resp.status_code in (401, 503)

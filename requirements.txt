@@ -1,3 +1,5 @@
 fastapi>=0.115,<1.0
 uvicorn[standard]>=0.30,<1.0
 httpx>=0.27,<1.0
+# Starlette parses Twilio's application/x-www-form-urlencoded webhooks with this
+python-multipart>=0.0.9,<0.1
