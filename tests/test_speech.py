@@ -7,7 +7,7 @@ tests pin the speech-side formatting so that regression cannot come back.
 
 import pytest
 
-from app.speech import normalize_for_speech, sino, sino_number, won_words
+from app.speech import close_sentence, normalize_for_speech, sino, sino_number, won_words
 
 
 @pytest.mark.parametrize("n,expected", [
@@ -94,3 +94,23 @@ def test_no_comma_digit_group_survives():
 
     text = "금액 2,700만 원, 현금등 27,000,000원, 1,000만 원 기준"
     assert not re.search(r"\d,\d{3}", normalize_for_speech(text))
+
+
+# --- the last line of an answer -------------------------------------------
+
+def test_an_unfinished_line_gets_its_full_stop():
+    assert close_sentence("지금까지 내용이 필요하시면") == "지금까지 내용이 필요하시면."
+
+
+def test_a_trailing_comma_or_dash_is_closed():
+    assert close_sentence("말씀하신 내용은 이렇습니다,") == "말씀하신 내용은 이렇습니다."
+    assert close_sentence("자금 출처는 확인됐고 — ") == "자금 출처는 확인됐고."
+
+
+def test_a_trailing_ellipsis_becomes_a_full_stop():
+    assert close_sentence("그럼 이렇게 보시면 됩니다…") == "그럼 이렇게 보시면 됩니다."
+
+
+def test_a_finished_sentence_is_left_alone():
+    for line in ("이미 끝났습니다.", "정말요?", "알겠습니다!"):
+        assert close_sentence(line) == line

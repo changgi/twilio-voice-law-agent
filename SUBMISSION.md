@@ -95,7 +95,7 @@ answer instead of a wall of Korean.
 
 ### Accomplishments
 
-* 166 automated tests: protocol validation, TwiML escaping, signature check, PII masking
+* 178 automated tests: protocol validation, TwiML escaping, signature check, PII masking
   matrix, amount parsing, every rule, off-topic abstention, LLM citation guard, and two
   end-to-end conversations over a real WebSocket (including reconnect and handoff),
   plus the two live-call regressions — a threshold question must not be summed into the
@@ -127,7 +127,7 @@ allowed to use.
 > 되물어 채운 뒤 고액현금거래(CTR)·의심거래보고(STR)·고객확인(CDD/EDD) 해당 여부를 결정론
 > 규칙으로 계산하고, 근거 조문(특정금융정보법 제4조의2 등)을 그대로 인용합니다. 지식베이스에
 > 없는 질문은 지어내지 않고 기권하며, 통화 중 나온 계좌·주민번호·전화번호는 즉시 마스킹되고
-> 원문은 저장되지 않습니다. 166개 자동 테스트·브라우저 시뮬레이터 포함.
+> 원문은 저장되지 않습니다. 178개 자동 테스트·브라우저 시뮬레이터 포함.
 
 ---
 

@@ -10,3 +10,7 @@ if str(ROOT) not in sys.path:
 os.environ.setdefault("PUBLIC_BASE_URL", "https://voice.example.com")
 os.environ.setdefault("LLM_ENABLED", "false")
 os.environ.setdefault("REQUIRE_SIGNATURE", "false")
+# Before ending a call the service waits out the audio it has queued (see
+# PLAYOUT_TAIL).  The tests skip the wall-clock wait and exercise the guard
+# directly with tiny settings.
+os.environ.setdefault("PLAYOUT_TAIL", "false")

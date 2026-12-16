@@ -215,6 +215,76 @@ _ACK = ("듣고", "알겠", "알았", "그렇군", "그렇습", "네네", "예�
         "got it", "i see")
 
 
+# ---------------------------------------------------------------------------
+# Closings
+# ---------------------------------------------------------------------------
+# A caller who hears the same sentence at the end of every answer hears a
+# machine.  The content stays the same — what can be done next — but a person
+# on the phone says it a little differently each time, and on the third live
+# call the identical menu after every turn was the most machine-like part of
+# the conversation.  The variants rotate with the turn counter, so one call
+# never repeats a closing twice in a row.
+_MENU_KO = (
+    "요약을 들으시려면 1번, 실무자 연결은 2번, 통화 종료는 3번입니다.",
+    "지금까지 내용이 필요하시면 1번, 사람 연결은 2번, 끊으시려면 3번을 눌러 주세요.",
+    "요약은 1번, 준법감시 담당자 연결은 2번, 통화 종료는 3번으로 하시면 됩니다.",
+    "1번을 누르면 정리해 드리고, 2번은 실무자 연결, 3번은 통화를 마치는 번호입니다.",
+)
+_MENU_KO_LONG = (
+    "요약을 들으시려면 1번, 실무자 연결은 2번, 통화 종료는 3번을 눌러 주세요.",
+    "지금까지 내용이 필요하시면 1번을, 사람과 이야기하시려면 2번을, 끊으시려면 3번을 눌러 주세요.",
+    "요약은 1번, 준법감시 담당자 연결은 2번, 통화 종료는 3번을 눌러 주시면 됩니다.",
+    "1번으로 요약을 들으시고, 2번으로 실무자와 연결되시고, 3번으로 통화를 마치실 수 있습니다.",
+)
+_MENU_KO_NO_SUMMARY = (
+    "실무자 연결은 2번, 통화 종료는 3번입니다.",
+    "사람과 이야기하시려면 2번, 끊으시려면 3번을 눌러 주세요.",
+)
+_MENU_EN = (
+    "Press 1 for a summary, 2 for a compliance officer, 3 to end.",
+    "One gives you the summary, two brings a compliance officer, three ends the call.",
+    "Press 1 to hear this as a summary, 2 for a person, 3 to hang up.",
+    "One for the summary, two for a colleague, three to end the call.",
+)
+
+_FOLLOWUP_KO = (
+    "수취인이나 자금 출처에서 더 걸리는 부분이 있으면 말씀해 주세요.",
+    "거래 상대나 자금 출처에서 더 확인하실 부분이 있으면 이어서 말씀해 주세요.",
+    "자금이 어디서 왔는지, 받는 사람이 누구인지에서 걸리는 점이 있으면 지금 말씀해 주셔도 됩니다.",
+    "이 건에서 더 짚어볼 부분이 있으면 편하게 말씀해 주세요.",
+)
+_FOLLOWUP_EN = (
+    "If anything about the recipient or the source of funds worries you, tell me.",
+    "Tell me if where the money came from or where it is going is unclear.",
+)
+
+_SUMMARY_INTRO_KO = (
+    "지금까지 내용을 정리해 드립니다.",
+    "말씀하신 내용을 요약해 드리겠습니다.",
+    "그럼 지금까지 들은 대로 정리해 드릴게요.",
+)
+_SUMMARY_INTRO_EN = (
+    "Here is the summary.",
+    "Let me summarise what you have told me.",
+)
+
+_GOODBYE_KO = (
+    ("감사합니다. 이 통화 내용은 저장하지 않았습니다.", "좋은 하루 되세요."),
+    ("고맙습니다. 말씀하신 내용은 어디에도 남기지 않았습니다.", "필요하실 때 다시 걸어 주세요."),
+    ("감사합니다. 남겨 둔 개인정보는 없습니다.", "조심히 마무리하시고, 또 궁금한 점이 있으면 연락 주세요."),
+)
+_GOODBYE_EN = (
+    ("Thank you. This call was not recorded, and no personal data was stored.", "Goodbye."),
+    ("Thanks for calling. Nothing you said was kept.", "Feel free to call again."),
+)
+
+
+def _rotating(pool, state: "CallState") -> str:
+    """Pick a variant from the turn so one call does not repeat a closing."""
+    index = max(0, state.turns - 1) % len(pool)
+    return pool[index]
+
+
 class ComplianceAgent:
     def __init__(self, settings: Settings, index: Optional[LegalIndex] = None,
                  llm: Optional[LLMClient] = None, profile: Optional[AgentProfile] = None) -> None:
@@ -287,24 +357,21 @@ class ComplianceAgent:
         flat = re.sub(r"\s+", "", text.lower())
         return any(w.replace(" ", "").lower() in flat for w in words)
 
-    def _menu(self, lang: str, summary: bool = True, short: bool = False) -> str:
+    def _menu(self, lang: str, summary: bool = True, short: bool = False,
+              turn: int = 0) -> str:
+        index = max(0, turn) % 4
         if lang.startswith("en"):
-            if short:
-                return "Summary is 1, a compliance officer is 2, ending the call is 3."
-            return "Press 1 for a summary, 2 for a compliance officer, 3 to end."
-        head = "요약을 들으시려면 1번" if summary else "실무자 연결은 2번"
-        if short:
-            return f"{head}, 실무자 연결은 2번, 통화 종료는 3번입니다."
-        return f"{head}, 실무자 연결은 2번, 통화 종료는 3번을 눌러 주세요."
+            return _MENU_EN[index]
+        if summary:
+            return _MENU_KO[index] if short else _MENU_KO_LONG[index]
+        return _MENU_KO_NO_SUMMARY[index % len(_MENU_KO_NO_SUMMARY)]
 
     # -- turns ----------------------------------------------------------
     def _goodbye(self, state: CallState) -> Turn:
         state.offered_summary = False
-        if state.language.startswith("en"):
-            return Turn(["Thank you. This call was not recorded, and no personal data was stored.",
-                         "Goodbye."], intent="end", close=True)
-        return Turn(["감사합니다. 이 통화 내용은 저장하지 않았습니다.", "좋은 하루 되세요."],
-                    intent="end", close=True)
+        pool = _GOODBYE_EN if state.language.startswith("en") else _GOODBYE_KO
+        segments = list(pool[max(0, state.turns - 1) % len(pool)])
+        return Turn(segments, intent="end", close=True)
 
     def _handoff(self, state: CallState) -> Turn:
         handoff = {
@@ -370,9 +437,12 @@ class ComplianceAgent:
             return Turn(["Noted. Take your time — tell me the transaction when you are ready."],
                         intent="ack")
         if state.verdicts:
-            return Turn(["네, 알겠습니다. 말씀드린 순서대로 처리하시고, "
-                         "추가로 확인할 거래가 있으면 이어서 말씀해 주세요.",
-                         "지금까지 내용이 필요하시면 1번을 눌러 주세요."], intent="ack")
+            lead = (
+                "네, 알겠습니다. 말씀드린 순서대로 처리하시고, 추가로 확인할 거래가 있으면 이어서 말씀해 주세요.",
+                "네, 그렇게 진행하시면 됩니다. 다른 거래가 있으면 들려주세요.",
+                "알겠습니다. 이 건은 방금 말씀드린 순서대로 보시면 되고, 더 볼 거래가 있으면 말씀해 주세요.",
+            )[max(0, state.turns - 1) % 3]
+            return Turn([lead, self._menu(state.language, short=True, turn=state.turns - 1)], intent="ack")
         return Turn(["네, 말씀하세요. 거래 금액과 방법을 들려주시면 바로 판단해 드리겠습니다."],
                     intent="ack")
 
@@ -432,10 +502,10 @@ class ComplianceAgent:
                             facts=merged.as_dict(), verdicts=[v.as_dict() for v in verdicts])
             # asked already and still missing → answer with what we have
 
-        segments = self._verdict_speech(merged, verdicts, state.language)
+        segments = self._verdict_speech(merged, verdicts, state.language, state.turns)
         summary = self._summary_text(merged, verdicts, state.language)
         state.offered_summary = True
-        segments.append(self._menu(state.language, short=True))
+        segments.append(self._menu(state.language, short=True, turn=state.turns - 1))
         turn = Turn(segments, intent="case", citations=state.citations, summary=summary,
                     facts=merged.as_dict(), verdicts=[v.as_dict() for v in verdicts])
         await self._maybe_polish(turn, merged, verdicts)
@@ -475,7 +545,7 @@ class ComplianceAgent:
         return notes, covered
 
     def _verdict_speech(self, facts: rules.Facts, verdicts: List[rules.Verdict],
-                        lang: str) -> List[str]:
+                        lang: str, turn: int = 0) -> List[str]:
         """결론 → 근거 조문 → 실무 조치를 한 흐름으로 이어 말한다.
 
         The second live call heard only "현금이라면 두 가지가 걸립니다" before the
@@ -527,7 +597,12 @@ class ComplianceAgent:
         rest = visible[2:]
         if rest:
             segments.append("그 밖에 " + ", ".join(v.label for v in rest) + "도 함께 확인하세요.")
-        segments.append("수취인이나 자금 출처에서 더 걸리는 부분이 있으면 말씀해 주세요.")
+        # The ask that closes a consultation rotates too: the same sentence at
+        # the end of every answer is what made the line sound scripted.
+        closing = _FOLLOWUP_KO[max(0, turn - 1) % len(_FOLLOWUP_KO)]
+        if closing in segments:
+            closing = _FOLLOWUP_KO[turn % len(_FOLLOWUP_KO)]
+        segments.append(closing)
         return segments
 
     def _reference_answer(self, state: CallState, facts: rules.Facts) -> Turn:
@@ -586,7 +661,7 @@ class ComplianceAgent:
             segments.append(f"말씀하신 {quoted}은 현금등 보고 기준 금액입니다. "
                             "거래 금액에는 더하지 않았습니다. "
                             "실제로 오간 금액이 얼마였는지 말씀해 주시면 그 금액으로 다시 판단해 드리겠습니다.")
-        segments.append(self._menu(state.language, short=True))
+        segments.append(self._menu(state.language, short=True, turn=state.turns - 1))
         return Turn(segments, intent="reference", citations=citations,
                     facts=state.facts.as_dict(), verdicts=[v.as_dict() for v in state.verdicts])
 
@@ -630,15 +705,19 @@ class ComplianceAgent:
         text = self._summary_text(state.facts, state.verdicts, state.language) \
             if state.verdicts else "아직 정리할 내용이 없습니다."
         if state.language.startswith("en"):
-            return Turn(["Here is the summary.", text], intent="summary", summary=text)
-        return Turn(["지금까지 내용을 정리해 드립니다.", text], intent="summary", summary=text)
+            intro = _SUMMARY_INTRO_EN[max(0, state.turns - 1) % len(_SUMMARY_INTRO_EN)]
+            return Turn([intro, text], intent="summary", summary=text)
+        intro = _SUMMARY_INTRO_KO[max(0, state.turns - 1) % len(_SUMMARY_INTRO_KO)]
+        return Turn([intro, text], intent="summary", summary=text)
 
     async def _maybe_polish(self, turn: Turn, facts: rules.Facts,
                             verdicts: List[rules.Verdict]) -> None:
         """Optionally let the model rephrase — never to add content."""
         if not self.llm.available:
             return
-        draft = " ".join(s for s in turn.segments if not s.startswith(("1번", "요약을")))
+        # The DTMF menu stays out of the model's draft: it is a keypad
+        # instruction, and every variant of it names 1번 and 3번.
+        draft = " ".join(s for s in turn.segments if not ("1번" in s and "3번" in s))
         allowed = [c for v in verdicts for c in v.citations]
         result = await self.llm.polish(
             facts=", ".join(filter(None, [facts.describe(),

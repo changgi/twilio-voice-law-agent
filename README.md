@@ -17,7 +17,7 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 | 사용 API | Twilio ConversationRelay (WebSocket), TwiML `<Connect><ConversationRelay>` |
 | 언어 | 한국어 우선, 영어 통화 자동 전환 |
 | 지식 근거 | 7개 법령 · 45개 조문 (국가법령정보센터 원문) |
-| 테스트 | `pytest` **166 항목 전부 통과** |
+| 테스트 | `pytest` **178 항목 전부 통과** |
 
 ---
 
@@ -51,6 +51,7 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
         그 밖에 고객확인(CDD) 이행 확인도 함께 확인하세요.
         수취인이나 자금 출처에서 더 걸리는 부분이 있으면 말씀해 주세요.
         요약을 들으시려면 1번, 실무자 연결은 2번, 통화 종료는 3번입니다.
+        (이 마무리 두 문장은 턴마다 표현이 조금씩 달라집니다 — 같은 대사가 반복되면 사람이 아니라 기계로 들리기 때문입니다.)
 
 나      잠깐만요, 의심거래보고는 금액 기준이 있나요?
 
@@ -156,7 +157,7 @@ app/
   outbound.py      아웃바운드 발신(심사자 트리거)
   static/          index.html · simulator.html
 data/kofiu_legal_db.json
-tests/             166 항목
+tests/             178 항목
 scripts/           demo_call.py · screenshot_simulator.py · make_architecture.py
 docs/              architecture.png · simulator.png
 ```

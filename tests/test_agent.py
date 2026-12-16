@@ -254,3 +254,50 @@ async def test_case_answer_is_written_as_a_speaker_says_it(agent):
     assert "이천칠백만 원" in text
     assert "3건은" in text and "건 건" not in text
     assert "—" not in text
+
+
+# --- the closing line: a person does not say it the same way twice --------
+
+@pytest.mark.asyncio
+async def test_the_closing_menu_changes_between_turns(agent):
+    s = state()
+    last_lines = []
+    for line in ("현금으로 구백만 원씩 세 번 나눠서 넣었어요",
+                 "네, 알겠습니다",
+                 "그럼 천만 원 기준은",
+                 "어제 거래소에서 천이백만 원어치 코인을 현금화해"):
+        turn = await agent.respond(s, line)
+        last_lines.append(turn.segments[-1].strip())
+    assert len(set(last_lines)) >= 3            # not one scripted sentence
+    for line in last_lines:
+        assert "1번" in line
+        assert line.endswith(("입니다.", "주세요.", "됩니다.", "번호입니다.")), line
+
+
+@pytest.mark.asyncio
+async def test_the_follow_up_ask_changes_with_the_case(agent):
+    s = state()
+    await agent.respond(s, "현금으로 구백만 원씩 세 번 나눠서 넣었어요")
+    first = (await agent.respond(s, "현금으로 이천만 원을 창구에서 넣었어요")).segments
+    second = (await agent.respond(s, "현금으로 삼천만 원을 창구에서 넣었어요")).segments
+    tail_first = [x for x in first if x.endswith("주세요.") or x.endswith("됩니다.")]
+    tail_second = [x for x in second if x.endswith("주세요.") or x.endswith("됩니다.")]
+    assert tail_first != tail_second
+
+
+@pytest.mark.asyncio
+async def test_every_turn_ends_on_a_finished_sentence(agent):
+    s = state()
+    script = ["현금으로 구백만 원씩 세 번 나눠서 넣었어요",
+              "그럼 천만 원 기준은",
+              "네, 알겠습니다",
+              "계좌번호가 110-123-456789인데 이거 남나요?",
+              "오늘 점심 뭐 먹을까요?",
+              "요약해 줘",
+              "감사합니다 수고하세요"]
+    for line in script:
+        turn = await agent.respond(s, line)
+        spoken = _spoken(turn).strip()
+        assert spoken, line
+        assert spoken[-1] in ".!?", (line, spoken[-40:])
+        assert not spoken.endswith(","), line

@@ -136,3 +136,36 @@ def normalize_for_speech(text: str) -> str:
     out = _AMOUNT_BEFORE_WON.sub(_rewrite_amount, text)
     out = _COMMA_NUMBER.sub(_rewrite_number, out)
     return out
+
+
+# ---------------------------------------------------------------------------
+# The last line of every answer
+# ---------------------------------------------------------------------------
+
+_TERMINAL = ".!?。"
+_DANGLING = " ,·—-:;/"
+
+
+def close_sentence(text: str) -> str:
+    """Make the last thing the caller hears a finished sentence.
+
+    An answer that stops in the middle of a clause is heard as the line
+    dropping rather than as the end of the answer: on the third live call the
+    closing menu arrived as "지금까지 내용이 필요하시면".  Templates already end on a
+    full stop, so this is the guard that keeps a comma, a dash or a trailing
+    ``…`` from being spoken as the end of the call.
+    """
+    t = (text or "").rstrip()
+    if not t:
+        return t
+    if t.endswith("…"):
+        t = t[:-1].rstrip(" ,·—-:;/") + "."
+        return t
+    if t[-1] in _TERMINAL:
+        return t
+    core = t.rstrip(_DANGLING)
+    if not core:
+        return t
+    if core[-1] in _TERMINAL:
+        return core
+    return core + "."

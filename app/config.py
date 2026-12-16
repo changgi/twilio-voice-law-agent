@@ -85,6 +85,15 @@ class Settings:
     )
     silence_timeout_s: float = 8.0
     max_turns: int = 40
+    # --- Ending the call ---------------------------------------------
+    # ConversationRelay plays the tokens asynchronously, so an `end` frame sent
+    # as soon as the last token goes out cuts the last words of the answer (the
+    # third live call lost the end of its closing line that way).  Before
+    # ending, wait out the audio already queued: a pad plus the speaking time of
+    # the turn (Korean TTS reads roughly six syllables a second).
+    playout_tail: bool = True
+    playout_pad_s: float = 1.0
+    playout_sec_per_char: float = 0.16
 
     # --- Reasoning ----------------------------------------------------
     retrieve_threshold: float = 12.0
@@ -148,6 +157,9 @@ def load_settings() -> Settings:
         ),
         silence_timeout_s=_float("SILENCE_TIMEOUT_S", 8.0),
         max_turns=_int("MAX_TURNS", 40),
+        playout_tail=_flag("PLAYOUT_TAIL", True),
+        playout_pad_s=_float("PLAYOUT_PAD_S", 1.0),
+        playout_sec_per_char=_float("PLAYOUT_SEC_PER_CHAR", 0.16),
         retrieve_threshold=_float("RETRIEVE_THRESHOLD", 12.0),
         llm_enabled=_flag("LLM_ENABLED", False),
         llm_provider=os.getenv("LLM_PROVIDER", "anthropic"),

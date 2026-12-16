@@ -72,6 +72,7 @@ class CallSession:
         self._speech: Optional[asyncio.Task] = None
         self._silence: Optional[asyncio.Task] = None
         self._stop_speaking = asyncio.Event()
+        self._last_spoken: List[str] = []
         self.custom_parameters: Dict[str, str] = {}
         self.started_at = time.time()
         self.on_turn: Optional[Callable[[Turn], Awaitable[None]]] = None
@@ -141,9 +142,11 @@ class CallSession:
 
         await self._speak(turn, started)
         if turn.handoff:
+            await self._wait_for_playback(self._last_spoken)
             await self.send(protocol.end(handoff=turn.handoff))
             self.closed = True
         elif turn.close:
+            await self._wait_for_playback(self._last_spoken)
             await self.send(protocol.end())
             self.closed = True
 
@@ -163,11 +166,13 @@ class CallSession:
         elif digit == "2":
             turn = self.agent._handoff(self.state)
             await self._speak(turn, time.perf_counter())
+            await self._wait_for_playback(self._last_spoken)
             await self.send(protocol.end(handoff=turn.handoff or {"reason": "human_handoff"}))
             self.closed = True
         elif digit == "3":
             turn = self.agent._goodbye(self.state)
             await self._speak(turn, time.perf_counter())
+            await self._wait_for_playback(self._last_spoken)
             await self.send(protocol.end())
             self.closed = True
         elif digit == "0":
@@ -183,13 +188,37 @@ class CallSession:
         # caller heard the threshold 1천만원 come back as "10,000만원".
         segments = [speech.normalize_for_speech(s) for s in turn.segments if s and s.strip()]
         if not segments:
+            self._last_spoken = []
             return
+        # The answer never leaves the line as an unfinished clause: the last
+        # sentence the caller hears is closed here, not left to the template.
+        segments[-1] = speech.close_sentence(segments[-1])
+        self._last_spoken = segments
         self._speech = asyncio.create_task(self._stream(segments, started))
         try:
             await self._speech
         except asyncio.CancelledError:
             return
         self._start_silence()
+
+    async def _wait_for_playback(self, segments: List[str]) -> None:
+        """Let the audio queued behind the last token finish before ``end``.
+
+        ConversationRelay speaks the tokens asynchronously, so an ``end`` frame
+        sent the moment the last token goes out truncates the final words — the
+        third live call lost the end of its closing line exactly that way.
+        Waiting the turn's speaking time keeps the last sentence whole; an
+        interrupt (the caller talking over the goodbye) ends the wait early.
+        """
+        if not self.settings.playout_tail or not segments:
+            return
+        chars = len(re.sub(r"\s+", "", "".join(segments)))
+        delay = min(12.0, self.settings.playout_pad_s + chars * self.settings.playout_sec_per_char)
+        deadline = time.perf_counter() + max(0.0, delay)
+        while time.perf_counter() < deadline:
+            if self._stop_speaking.is_set():
+                return
+            await asyncio.sleep(0.1)
 
     async def _stream(self, segments: List[str], started: float) -> None:
         first = True
