@@ -32,6 +32,12 @@ STATUTE_EN = {
     "외국환거래법": "the Foreign Exchange Transactions Act",
 }
 
+CHANNEL_KO = {
+    "atm": "ATM", "counter": "창구", "mobile": "모바일", "internet": "인터넷뱅킹",
+    "openbanking": "간편송금", "virtual_account": "가상계좌", "vasp": "가상자산",
+    "foreign": "해외송금",
+}
+
 VERDICT_EN = {
     "CTR": ("Cash Transaction Report (CTR) applies",
             "Cash of KRW 10 million or more for one customer in one business day must be reported within 30 days.",
@@ -582,7 +588,10 @@ class ComplianceAgent:
         elif facts.cashout:
             lines.append("- 형태: 가상자산 현금화")
         if facts.channels:
-            lines.append(f"- 채널: {', '.join(sorted(facts.channels))}")
+            # The DTMF summary is spoken, so the channel keys are read out in
+            # Korean rather than as "foreign, vasp".
+            labels = ", ".join(CHANNEL_KO.get(c, c) for c in sorted(facts.channels))
+            lines.append(f"- 채널: {labels}")
         for v in verdicts:
             lines.append(f"- {v.label}: {v.basis} (근거 {', '.join(v.citations)}) → {v.action}")
         if not verdicts:

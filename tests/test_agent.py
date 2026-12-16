@@ -203,6 +203,15 @@ async def test_acknowledgement_keeps_the_line_instead_of_abstaining(agent):
 
 
 @pytest.mark.asyncio
+async def test_summary_reads_channel_keys_in_korean(agent):
+    s = state()
+    await agent.respond(s, "가상자산 거래소에서 천이백만 원어치 코인을 현금화해서 해외 계좌로 보냈어요")
+    text = _spoken(agent._summary_turn(s))
+    assert "가상자산" in text and "해외송금" in text
+    assert "vasp" not in text and "foreign" not in text
+
+
+@pytest.mark.asyncio
 async def test_case_answer_is_written_as_a_speaker_says_it(agent):
     turn = await agent.respond(state(), "현금으로 구백만 원씩 세 번 나눠서 넣었어요")
     text = _spoken(turn)

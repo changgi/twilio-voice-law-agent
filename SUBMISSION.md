@@ -95,7 +95,7 @@ answer instead of a wall of Korean.
 
 ### Accomplishments
 
-* 146 automated tests: protocol validation, TwiML escaping, signature check, PII masking
+* 147 automated tests: protocol validation, TwiML escaping, signature check, PII masking
   matrix, amount parsing, every rule, off-topic abstention, LLM citation guard, and two
   end-to-end conversations over a real WebSocket (including reconnect and handoff),
   plus the two live-call regressions — a threshold question must not be summed into the
