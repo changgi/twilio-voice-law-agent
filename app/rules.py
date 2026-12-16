@@ -25,6 +25,11 @@ from typing import Dict, List, Optional, Sequence, Set
 # Korean amount parsing
 # ---------------------------------------------------------------------------
 
+# CTR — "현금등 1천만원 이상" (법 제4조의2가 5천만원 범위에서 대통령령에 위임, 현행 시행령 값)
+CTR_THRESHOLD = 10_000_000
+# Travel Rule — 전신송금 정보 제공은 "500만원 범위에서 대통령령으로 정하는 금액" 이상
+TRAVEL_RULE_MIN = 1_000_000
+
 _KO_DIGITS = {"일": 1, "이": 2, "삼": 3, "사": 4, "오": 5, "육": 6, "칠": 7, "팔": 8, "구": 9}
 _KO_UNITS = {"십": 10, "백": 100, "천": 1000}
 _UNIT_MULT = [("억", 100_000_000), ("천만", 10_000_000), ("백만", 1_000_000),
@@ -134,7 +139,7 @@ CHANNEL_WORDS = {
     "virtual_account": ("가상계좌", "가상 계좌"),
     "vasp": ("가상자산", "가상화폐", "코인", "거래소", "지갑", "usdt", "비트코인",
              "crypto", "virtual asset", "exchange"),
-    "foreign": ("해외송금", "외환", "달러", "위안", "환치기", "해외로", "외국",
+    "foreign": ("해외송금", "외환", "달러", "위안", "환치기", "해외", "외국",
                 "foreign", "overseas", "remittance", "usd"),
 }
 
@@ -153,6 +158,14 @@ DORMANT_WORDS = ("휴면", "오래 안 쓰", "장기 미사용", "잠자던", "d
 THIRD_PARTY_WORDS = ("타인", "다른 사람", "가족이 아닌", "지인이 아닌", "명의가 다",
                      "대리", "대신", "제3자", "third party", "someone else", "on behalf")
 
+# "현금화", "현금으로 바꿔" is the settlement of a virtual-asset sale, not a
+# cash transaction: the money moves through an account.  A caller who says
+# "코인을 현금화해서" must not be told the CTR duty applies (that is what made
+# the second live call answer wrongly).
+_CASHOUT_RE = re.compile(
+    r"현금화|현금으로\s*(?:바꾸|교환|환전)|코인을\s*팔|매도해서|매도한"
+)
+
 _COUNT_DIGIT = re.compile(r"(\d+)\s*(?:번|회|건|차례)")
 _KO_COUNT = {"한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7,
              "여덟": 8, "아홉": 9, "열": 10}
@@ -170,6 +183,8 @@ class Facts:
     new_account: bool = False
     dormant_account: bool = False
     split_hint: bool = False
+    cashout: bool = False           # 가상자산을 현금화한 거래 (현금 거래가 아님)
+    reference_amounts: List[int] = field(default_factory=list)  # 제도 기준 금액 문의
 
     @property
     def total(self) -> int:
@@ -198,6 +213,8 @@ class Facts:
             "new_account": self.new_account,
             "dormant_account": self.dormant_account,
             "split_hint": self.split_hint,
+            "cashout": self.cashout,
+            "reference_amounts": self.reference_amounts,
             "effective_total": self.effective_total,
         }
 
@@ -209,6 +226,10 @@ class Facts:
             bits.append(f"{self.count}건")
         if self.cash:
             bits.append("현금")
+        if self.cashout:
+            bits.append("가상자산 현금화")
+        if "foreign" in self.channels:
+            bits.append("해외송금")
         if self.split_hint:
             bits.append("분할 정황")
         if self.third_party:
@@ -218,9 +239,41 @@ class Facts:
         return ", ".join(bits)
 
 
+# A question about the *rule's* threshold — "천만 원 기준은 어떻게 되나요?" —
+# mentions an amount that is not part of the transaction.  Adding it to the
+# running total is how 1,200 + 1,000 became 2,200 on the second live call.
+_REFERENCE_Q = ("기준", "한도", "임계", "최소금액", "최소 금액", "얼마부터", "얼마 이상",
+                "얼마이상", "금액기준", "금액 기준", "threshold", "minimum amount")
+_QUESTION_MARKERS = ("어떻게", "얼마", "뭐", "무엇", "어느", "되나요", "인가요", "있나요",
+                     "일까요", "까요", "?", "how", "what", "which")
+
+
+def is_reference_question(text: str) -> bool:
+    """True when the caller is asking about a reporting threshold itself."""
+    flat = re.sub(r"\s+", "", text.lower())
+    asked = any(w.replace(" ", "") in flat for w in _REFERENCE_Q)
+    if not asked:
+        return False
+    return any(w.replace(" ", "") in flat for w in _QUESTION_MARKERS)
+
+
+_REPORT_VERB = ("보냈", "보내", "넣었", "넣으", "입금했", "입금하", "출금했", "출금하",
+                "이체했", "이체하", "받았", "받으", "송금했", "송금하", "썼", "결제했", "결제하",
+                "거래했", "거래하", "인데", "이었", "였", "매도했", "매수했",
+                "sent", "deposited", "transferred", "paid")
+
+
+def _states_a_transaction(text: str) -> bool:
+    """The sentence reports its own transaction rather than asking about a rule."""
+    flat = re.sub(r"\s+", "", text.lower())
+    return any(w.replace(" ", "") in flat for w in _REPORT_VERB)
+
+
 def extract_facts(text: str) -> Facts:
-    compact = re.sub(r"\s+", "", text.lower())
-    facts = Facts(amounts=extract_amounts(text))
+    cashout = bool(_CASHOUT_RE.search(text))
+    scan = _CASHOUT_RE.sub(" ", text) if cashout else text
+    compact = re.sub(r"\s+", "", scan.lower())
+    facts = Facts(amounts=extract_amounts(text), cashout=cashout)
     if not facts.amounts:
         facts.amounts = _extract_en_amounts(text)
 
@@ -255,6 +308,17 @@ def extract_facts(text: str) -> Facts:
     facts.dormant_account = any(w.replace(" ", "") in compact for w in DORMANT_WORDS)
     facts.third_party = any(w.replace(" ", "") in compact for w in THIRD_PARTY_WORDS)
     facts.split_hint = any(w.replace(" ", "") in compact for w in COUNT_WORDS)
+
+    # A threshold quoted inside a question about the rule is a reference, not a
+    # payment: "그럼 천만 원 기준은 어떻게 되나요?" must not add 1,000만 원 to the
+    # 1,200만 원 already on the table.  A sentence that reports its own
+    # transaction ("현금 천만 원 넣었는데 기준이 어떻게…") keeps its amount.
+    if is_reference_question(text) and facts.amounts and not _states_a_transaction(text):
+        thresholds = {CTR_THRESHOLD, TRAVEL_RULE_MIN}
+        refs = [a for a in facts.amounts if a in thresholds]
+        if refs:
+            facts.reference_amounts = refs
+            facts.amounts = [a for a in facts.amounts if a not in thresholds]
     return facts
 
 
@@ -262,7 +326,6 @@ def extract_facts(text: str) -> Facts:
 # Rules
 # ---------------------------------------------------------------------------
 
-CTR_THRESHOLD = 10_000_000          # 현행 1천만원 (법 제4조의2 위임)
 LARGE_STR_AMOUNT = 50_000_000       # 내부 검토 기준 (법령상 금액 기준 없음)
 
 
@@ -294,6 +357,11 @@ class Verdict:
 
 
 _LABEL_ORDER = {"report": 0, "review": 1, "guidance": 2}
+# Within a level the caller should hear the money-reporting duty first, then the
+# virtual-asset and cross-border duties, then customer due diligence.
+_CODE_ORDER = {"CTR": 0, "CTR_SPLIT": 1, "PAYMENT_SUSPENSION": 0, "TERROR_LIMIT": 1,
+               "STR": 2, "VASP_MONITOR": 3, "TRAVEL_RULE": 4, "FX_REPORT": 5,
+               "EDD": 6, "CDD": 7, "BELOW_THRESHOLD": 9}
 
 
 def evaluate(facts: Facts) -> List[Verdict]:
@@ -317,7 +385,7 @@ def evaluate(facts: Facts) -> List[Verdict]:
     if facts.split_hint and (facts.count or 0) >= 2 and total >= CTR_THRESHOLD:
         out.append(Verdict(
             code="CTR_SPLIT",
-            label="보고 회피 목적 분할 의심 — 그 사실도 보고",
+            label="보고 회피 목적의 분할 의심",
             level="report",
             citations=["특정금융정보법 제4조의2"],
             basis="금액을 나눠 보고 기준을 피하려는 정황이 있으면 분할 사실 자체를 보고해야 합니다.",
@@ -325,31 +393,44 @@ def evaluate(facts: Facts) -> List[Verdict]:
         ))
 
     # 3) STR — no amount threshold; needs a "reasonable ground"
+    cashout_abroad = (facts.cashout and "vasp" in facts.channels
+                      and ("foreign" in facts.channels or total >= LARGE_STR_AMOUNT))
     str_trigger = (
         facts.suspicion
         or (facts.third_party and total >= LARGE_STR_AMOUNT)
         or (facts.new_account and total >= LARGE_STR_AMOUNT)
         or (facts.dormant_account and total >= LARGE_STR_AMOUNT)
         or (facts.split_hint and facts.suspicion)
+        or cashout_abroad
     )
     if str_trigger:
+        if cashout_abroad and not facts.suspicion:
+            basis = ("가상자산을 현금화해 해외로 빼내는 구조는 자금 출처와 수취인 확인이 어려워 "
+                     "STR 검토 대상이 되는 전형적인 유형입니다. 금액 기준 없이 합당한 근거가 있으면 지체 없이 보고합니다.")
+        else:
+            basis = "금액 기준 없이 '합당한 근거'가 있으면 지체 없이 보고해야 합니다."
         out.append(Verdict(
             code="STR",
             label="의심거래보고(STR) 검토 대상",
             level="report",
             citations=["특정금융정보법 제4조"],
-            basis="금액 기준 없이 '합당한 근거'가 있으면 지체 없이 보고해야 합니다.",
+            basis=basis,
             action="의심 근거를 문장으로 정리해 STR 초안을 만들고 준법감시인 승인을 받으세요.",
         ))
 
     # 4) CDD — new account or a large one-off transaction
     if facts.new_account or total >= CTR_THRESHOLD:
+        if facts.cashout:
+            basis = ("1천만 원 이상 일회성 거래라서 신원과 실소유자 확인 대상이고, "
+                     "가상자산 매도대금이라면 자금원천 증빙도 함께 확인해야 합니다.")
+        else:
+            basis = "계좌 신규개설 또는 1천만원 이상 일회성 거래는 신원·실소유자 확인 대상입니다."
         out.append(Verdict(
             code="CDD",
             label="고객확인(CDD) 이행 확인",
             level="review",
             citations=["특정금융정보법 제5조의2"],
-            basis="계좌 신규개설 또는 1천만원 이상 일회성 거래는 신원·실소유자 확인 대상입니다.",
+            basis=basis,
             action="신원·실소유자 확인 기록이 있는지 확인하고, 없으면 거래 전 확인하세요.",
         ))
 
@@ -366,32 +447,54 @@ def evaluate(facts: Facts) -> List[Verdict]:
 
     # 6) Virtual assets
     if "vasp" in facts.channels:
+        if facts.cashout:
+            basis = ("가상자산을 현금화한 거래는 거래소의 이상거래 감시와 자금세탁 감시 두 축에서 봐야 합니다. "
+                     "불공정거래 혐의가 의심되면 금융위·금감원에 지체 없이 통보해야 합니다.")
+        else:
+            basis = "가상자산사업자는 이상거래를 상시 감시하고, 불공정거래 혐의가 의심되면 금융위·금감원에 통보해야 합니다."
         out.append(Verdict(
             code="VASP_MONITOR",
-            label="가상자산 이상거래 감시·통보",
+            label="가상자산 이상거래 감시·통보 의무",
             level="review",
             citations=["가상자산이용자보호법 제12조", "특정금융정보법 제7조"],
-            basis="가상자산사업자는 이상거래를 상시 감시하고, 불공정거래 혐의가 의심되면 금융위·금감원에 통보해야 합니다.",
+            basis=basis,
             action="시장감시(이상거래)와 자금세탁 감시(STR)를 함께 기록하고 통보 절차를 확인하세요.",
         ))
 
-    # 7) Foreign exchange (telecom-fraud and terror rules read the wording
+    # 7) Travel Rule — sender/recipient information on a wire transfer
+    if total >= TRAVEL_RULE_MIN and ("foreign" in facts.channels or
+                                     ("vasp" in facts.channels and facts.cashout)):
+        out.append(Verdict(
+            code="TRAVEL_RULE",
+            label="전신송금 정보 제공(Travel Rule) 확인",
+            level="review",
+            citations=["특정금융정보법 제5조의3"],
+            basis="500만원 범위에서 대통령령이 정한 금액 이상을 전신송금하면 송금인·수취인의 성명과 계좌번호를 수취 금융회사에 제공해야 합니다.",
+            action="해외 계좌로 넘어가는 구간에서 정보 제공 대상인지, 송금인·수취인 정보가 실제와 같은지 확인하세요.",
+        ))
+
+    # 8) Foreign exchange (telecom-fraud and terror rules read the wording
     #    directly — see extra_verdicts()).
     if "foreign" in facts.channels:
+        if facts.cashout:
+            basis = ("가상자산을 현금화한 자금이 거래 당사자가 아닌 제3자에게 가거나 "
+                     "외국환업무취급기관을 통하지 않고 나가면 사전 신고 대상이 될 수 있습니다.")
+        else:
+            basis = "제3자 지급·수령이나 상계, 기한 초과 결제는 사전 신고 대상이 될 수 있습니다."
         out.append(Verdict(
             code="FX_REPORT",
             label="외국환거래 신고·확인 의무",
             level="review",
-            citations=["외국환거래법 제16조", "외국환거래법 제8조"],
-            basis="제3자 지급·수령이나 상계, 기한 초과 결제는 사전 신고 대상이 될 수 있습니다.",
-            action="지급 방법이 신고 대상인지 확인하고, 무등록 외국환업무 여부를 점검하세요.",
+            citations=["외국환거래법 제16조", "외국환거래법 제8조", "외국환거래법 제10조"],
+            basis=basis,
+            action="지급 방법이 신고 대상인지 확인하고, 수취인이 실제 거래 상대인지와 무등록 외국환업무 여부를 점검하세요.",
         ))
 
-    out.sort(key=lambda v: _LABEL_ORDER.get(v.level, 9))
+    out.sort(key=lambda v: (_LABEL_ORDER.get(v.level, 9), _CODE_ORDER.get(v.code, 8)))
     if not out and total > 0:
         out.append(Verdict(
             code="BELOW_THRESHOLD",
-            label="보고 기준 미달 — 다만 의심 근거는 별도 판단",
+            label="보고 기준 미달",
             level="guidance",
             citations=["특정금융정보법 제4조"],
             basis=f"현금성 {won_text(total)}은 CTR 기준(1천만원) 미달이지만, STR은 금액 기준이 없습니다.",

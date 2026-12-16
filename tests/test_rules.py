@@ -91,3 +91,52 @@ def test_channel_detection():
     assert "atm" in facts.channels
     assert facts.cash
     assert facts.split_hint
+
+
+# --- second live call: "코인을 현금화해서 해외 계좌로" ---------------------
+
+def test_cashing_out_a_coin_is_not_a_cash_transaction():
+    facts = extract_facts("어제 가상자산 거래소에서 천이백만 원어치 코인을 현금화해서 해외 계좌로 보냈는데")
+    assert facts.amounts == [12_000_000]
+    assert facts.cashout is True
+    assert facts.cash is False                  # 현금화 != 현금 지급·영수
+    assert {"vasp", "foreign"} <= facts.channels
+
+
+def test_cash_words_still_count_when_cash_really_moved():
+    facts = extract_facts("코인을 현금화해서 받은 현금 천이백만 원을 창구에서 찾았어요")
+    assert facts.cash is True
+    assert facts.cashout is True
+
+
+def test_threshold_question_amount_is_a_reference_not_a_payment():
+    facts = extract_facts("그럼 천만 원 기준은 어떻게 되나요?")
+    assert facts.amounts == []
+    assert facts.reference_amounts == [10_000_000]
+
+
+def test_a_transaction_reporting_the_threshold_keeps_its_amount():
+    facts = extract_facts("현금 천만 원 넣었는데 보고 기준이 어떻게 되나요?")
+    assert facts.amounts == [10_000_000]
+    assert facts.reference_amounts == []
+
+
+def test_virtual_asset_cashout_to_abroad_takes_the_cross_border_duties():
+    _, verdicts = evaluate_text(
+        "가상자산 거래소에서 천이백만 원어치 코인을 현금화해서 해외 계좌로 보냈는데")
+    codes = [v.code for v in verdicts]
+    assert "CTR" not in codes                   # the bug the caller heard
+    assert "STR" in codes
+    assert "VASP_MONITOR" in codes
+    assert "TRAVEL_RULE" in codes
+    assert "FX_REPORT" in codes
+    assert codes.index("STR") == 0              # the reportable duty is led with
+    travel = next(v for v in verdicts if v.code == "TRAVEL_RULE")
+    assert "특정금융정보법 제5조의3" in travel.citations
+
+
+def test_cash_split_takes_ctr_not_the_virtual_asset_rules():
+    _, verdicts = evaluate_text("현금으로 구백만 원씩 세 번 나눠서 넣었어요")
+    codes = [v.code for v in verdicts]
+    assert codes[0] == "CTR"
+    assert "VASP_MONITOR" not in codes and "TRAVEL_RULE" not in codes

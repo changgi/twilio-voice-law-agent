@@ -95,9 +95,11 @@ answer instead of a wall of Korean.
 
 ### Accomplishments
 
-* 133 automated tests: protocol validation, TwiML escaping, signature check, PII masking
+* 146 automated tests: protocol validation, TwiML escaping, signature check, PII masking
   matrix, amount parsing, every rule, off-topic abstention, LLM citation guard, and two
-  end-to-end conversations over a real WebSocket (including reconnect and handoff).
+  end-to-end conversations over a real WebSocket (including reconnect and handoff),
+  plus the two live-call regressions — a threshold question must not be summed into the
+  transaction, and a virtual-asset cash-out is not a cash report.
 * A browser simulator (`/simulator`) that runs the same brain, so the demo and the
   judges' review do not depend on a phone number being free at that moment.
 * Zero-retention by construction: `/stats` exposes `raw_chars_stored: 0` and a count of

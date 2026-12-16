@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Dict, List, Optional
@@ -238,27 +239,39 @@ class CallSession:
 
 
 def _chunks(segment: str) -> List[str]:
-    """Small TTS chunks; the first one carries the latency that matters."""
+    """One TTS frame per sentence.
+
+    The first frames used to be cut to 60 characters, so a single answer reached
+    Twilio as a string of tiny utterances.  Each frame boundary is a breath in
+    the phone audio, and a caller who hears one short phrase back decides the
+    agent has finished and starts talking — which cuts the rest off through
+    ``interruptible``.  Whole sentences keep the prosody and make the answer
+    sound like one person speaking, while the first frame is still short enough
+    to start the audio quickly.
+    """
     text = segment.strip()
     if not text:
         return []
-    if len(text) <= 24:
+    if len(text) <= 180:
         return [text]
     parts: List[str] = []
-    buf = ""
-    for piece in text.replace(". ", ".\n").split("\n"):
-        if not piece:
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        sentence = sentence.strip()
+        if not sentence:
             continue
-        piece = piece if piece.endswith(" ") else piece + " "
-        if len(buf) + len(piece) <= 60:
-            buf += piece
-        else:
-            if buf:
+        if len(sentence) <= 180:
+            parts.append(sentence)
+            continue
+        buf = ""
+        for piece in re.split(r"(?<=,)\s*", sentence):
+            if len(buf) + len(piece) > 180 and buf:
                 parts.append(buf.strip())
-            buf = piece
-    if buf.strip():
-        parts.append(buf.strip())
-    return parts
+                buf = piece
+            else:
+                buf += piece
+        if buf.strip():
+            parts.append(buf.strip())
+    return parts or [text]
 
 
 class SessionStore:

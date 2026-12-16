@@ -3,6 +3,7 @@ import pytest
 from app.agent import CallState, ComplianceAgent, is_english, won
 from app.config import Settings
 from app.llm import LLMClient
+from app.speech import normalize_for_speech
 
 
 @pytest.fixture()
@@ -133,3 +134,78 @@ async def test_privacy_question_never_blocks_a_case_verdict(agent):
     turn = await agent.respond(state(), "현금 2,700만 원인데 이거 저장되나요?")
     assert turn.intent == "case"
     assert any("CTR" in v["code"] for v in turn.verdicts)
+
+
+# --- second live call: the answer must be a consultation, not fragments -----
+
+def _spoken(turn):
+    return " ".join(normalize_for_speech(s) for s in turn.segments)
+
+
+@pytest.mark.asyncio
+async def test_virtual_asset_remittance_gets_a_full_consultation(agent):
+    turn = await agent.respond(
+        state(), "어제 가상자산 거래소에서 천이백만 원어치 코인을 현금화해서 해외 계좌로 보냈는데, "
+                 "이것도 특금법 보고 대상인가요?")
+    assert turn.intent == "case"
+    text = _spoken(turn)
+    # The caller used to hear only "현금이라면 두 가지가 걸립니다".
+    assert len(text) >= 400
+    assert text.count(".") >= 6
+    # conclusion → ground → action, all present in one flow
+    assert text.startswith("말씀하신 천이백만 원")
+    assert "의심거래보고" in text
+    assert "특정금융정보법 제4조" in text
+    assert "제5조의3" in text and "외국환거래법 제16조" in text
+    assert "준법감시인 승인" in text                      # 실무 조치
+    assert "고액현금거래보고 대상은 아닙니다" in text         # CTR 혼동 방지
+    assert not any(v["code"] == "CTR" for v in turn.verdicts)
+    assert "1번" in text                                  # DTMF menu still there
+
+
+@pytest.mark.asyncio
+async def test_threshold_follow_up_does_not_double_count_the_amount(agent):
+    s = state()
+    first = await agent.respond(
+        s, "어제 가상자산 거래소에서 천이백만 원어치 코인을 현금화해서 해외 계좌로 보냈는데, "
+           "이것도 특금법 보고 대상인가요?")
+    assert first.facts["effective_total"] == 12_000_000
+
+    second = await agent.respond(s, "그럼 천만 원 기준은 어떻게 되나요?")
+    assert second.intent == "reference"
+    assert second.facts["effective_total"] == 12_000_000   # 1,200 + 1,000 이 아니어야 한다
+    assert s.facts.amounts == [12_000_000]
+    text = _spoken(second)
+    assert "천이백만 원" in text
+    assert "이천이백" not in text and "2,200" not in text
+    # the thresholds themselves are answered, with their articles
+    assert "30일" in text and "제4조의2" in text
+    assert "제5조의3" in text and "제5조의2" in text
+
+
+@pytest.mark.asyncio
+async def test_threshold_question_without_a_case_still_answers_thresholds(agent):
+    turn = await agent.respond(state(), "천만 원 기준이 어떻게 되나요?")
+    assert turn.intent == "reference"
+    assert "천만 원" in _spoken(turn)
+    assert "실제로 오간 금액" in _spoken(turn)
+
+
+@pytest.mark.asyncio
+async def test_acknowledgement_keeps_the_line_instead_of_abstaining(agent):
+    # "네, 듣고 있어요" used to fall through to the off-topic abstention.
+    s = state()
+    await agent.respond(s, "현금으로 구백만 원씩 세 번 나눠서 넣었어요")
+    turn = await agent.respond(s, "네, 듣고 있어요")
+    assert turn.intent == "ack"
+    assert "죄송" not in turn.text
+    assert "1번" in turn.text
+
+
+@pytest.mark.asyncio
+async def test_case_answer_is_written_as_a_speaker_says_it(agent):
+    turn = await agent.respond(state(), "현금으로 구백만 원씩 세 번 나눠서 넣었어요")
+    text = _spoken(turn)
+    assert "이천칠백만 원" in text
+    assert "3건은" in text and "건 건" not in text
+    assert "—" not in text

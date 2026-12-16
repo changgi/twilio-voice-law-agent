@@ -155,3 +155,39 @@ def test_simulator_endpoint_serves_html(client):
     assert resp.status_code == 200
     assert "통화 감독관" in resp.text
     assert "speechSynthesis" in resp.text
+
+
+# --- second live call, end to end over ConversationRelay frames -------------
+
+def test_virtual_asset_remittance_call_answers_and_keeps_one_amount(client):
+    with client.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "setup", "sessionId": "VX6", "callSid": "CA-e2e-6"}))
+        ws.send_text(json.dumps({
+            "type": "prompt", "last": True,
+            "voicePrompt": "어제 가상자산 거래소에서 천이백만 원어치 코인을 현금화해서 "
+                           "해외 계좌로 보냈는데, 이것도 특금법 보고 대상인가요?",
+        }))
+        answer, _ = _consume(ws)
+        assert "의심거래보고" in answer
+        assert "특정금융정보법 제4조" in answer
+        assert "제5조의3" in answer
+        assert "이천칠백만" not in answer
+        assert not re.search(r"\d,\d{3}", answer)
+
+        ws.send_text(json.dumps({"type": "prompt", "last": True,
+                                 "voicePrompt": "그럼 천만 원 기준은 어떻게 되나요?"}))
+        answer2, _ = _consume(ws)
+        assert "천이백만 원" in answer2
+        assert "이천이백" not in answer2 and "2,200" not in answer2
+        assert "제4조의2" in answer2 and "30일" in answer2
+        assert not re.search(r"\d,\d{3}", answer2)
+
+
+def test_tts_frames_follow_sentences_not_fragments():
+    from app.session import _chunks
+
+    # short answer stays one frame: no artificial pause in the middle
+    assert _chunks("금액은 천만 원입니다. 기준은 30일입니다.") == ["금액은 천만 원입니다. 기준은 30일입니다."]
+    # long answer splits only between sentences
+    long = "가" * 100 + ". " + "나" * 100 + "."
+    assert _chunks(long) == ["가" * 100 + ".", "나" * 100 + "."]

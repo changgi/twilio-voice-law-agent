@@ -16,6 +16,7 @@ from . import rules
 from .config import AgentProfile, Settings
 from .llm import LLMClient
 from .retrieval import Hit, LegalIndex, get_index
+from .speech import won_words
 
 # ---------------------------------------------------------------------------
 # Language helpers
@@ -202,6 +203,10 @@ _PRIVACY = ("남나요", "남나", "남는", "남습니까", "남기나", "저�
             "recorded", "keep my")
 _YES = ("네", "예", "응", "맞아", "맞습니다", "그래", "좋아", "해줘", "yes", "yeah", "sure", "ok")
 _NO = ("아니", "아뇨", "아니요", "괜찮", "됐어", "no", "nope")
+# "네, 듣고 있어요" is the caller keeping the line open, not a request for the
+# summary — on the second live call it came back as an abstention.
+_ACK = ("듣고", "알겠", "알았", "그렇군", "그렇습", "네네", "예예", "이해", "오케이", "okay",
+        "got it", "i see")
 
 
 class ComplianceAgent:
@@ -235,6 +240,11 @@ class ComplianceAgent:
 
         facts, verdicts = rules.evaluate_text(text)
         extra = rules.extra_verdicts(text)
+        if rules.is_reference_question(text) and (facts.reference_amounts or state.facts.amounts):
+            # "그럼 천만 원 기준은 어떻게 되나요?" — a question about the rule, not
+            # a new transaction.  Answering it as a case is what turned 1,200만
+            # into 2,200만 on the second live call.
+            return self._reference_answer(state, facts)
         continuation = bool(state.facts.amounts) and (
             facts.count is not None or facts.cash or bool(facts.channels))
         case_like = bool(facts.amounts or facts.channels or facts.split_hint
@@ -245,7 +255,11 @@ class ComplianceAgent:
         if self._is(text, _PRIVACY):
             return self._privacy_answer(state)
 
-        if self._is(text, _YES) and state.offered_summary:
+        if self._is(text, _ACK) and len(re.sub(r"\s+", "", text)) <= 20:
+            return self._ack_turn(state)
+
+        if self._is(text, _YES) and state.offered_summary \
+                and len(re.sub(r"\s+", "", text)) <= 8:
             return self._summary_turn(state)
         if self._is(text, _NO) and state.offered_summary:
             state.offered_summary = False
@@ -259,10 +273,14 @@ class ComplianceAgent:
         flat = re.sub(r"\s+", "", text.lower())
         return any(w.replace(" ", "").lower() in flat for w in words)
 
-    def _menu(self, lang: str, summary: bool = True) -> str:
+    def _menu(self, lang: str, summary: bool = True, short: bool = False) -> str:
         if lang.startswith("en"):
+            if short:
+                return "Summary is 1, a compliance officer is 2, ending the call is 3."
             return "Press 1 for a summary, 2 for a compliance officer, 3 to end."
         head = "요약을 들으시려면 1번" if summary else "실무자 연결은 2번"
+        if short:
+            return f"{head}, 실무자 연결은 2번, 통화 종료는 3번입니다."
         return f"{head}, 실무자 연결은 2번, 통화 종료는 3번을 눌러 주세요."
 
     # -- turns ----------------------------------------------------------
@@ -319,6 +337,18 @@ class ComplianceAgent:
             "이 통화는 녹음하지 않습니다.",
             "말씀하신 내용은 메모리에만 있다가 통화가 끝나면 바로 폐기되고, 남는 것은 마스킹 건수와 판단 결과뿐입니다.",
         ], intent="privacy")
+
+    def _ack_turn(self, state: CallState) -> Turn:
+        """"네, 듣고 있어요" — hold the line without inventing a topic."""
+        if state.language.startswith("en"):
+            return Turn(["Noted. Take your time — tell me the transaction when you are ready."],
+                        intent="ack")
+        if state.verdicts:
+            return Turn(["네, 알겠습니다. 말씀드린 순서대로 처리하시고, "
+                         "추가로 확인할 거래가 있으면 이어서 말씀해 주세요.",
+                         "지금까지 내용이 필요하시면 1번을 눌러 주세요."], intent="ack")
+        return Turn(["네, 말씀하세요. 거래 금액과 방법을 들려주시면 바로 판단해 드리겠습니다."],
+                    intent="ack")
 
     def _law_question(self, state: CallState, text: str) -> Turn:
         hit = self.index.best(text, self.settings.retrieve_threshold)
@@ -379,14 +409,55 @@ class ComplianceAgent:
         segments = self._verdict_speech(merged, verdicts, state.language)
         summary = self._summary_text(merged, verdicts, state.language)
         state.offered_summary = True
-        segments.append(self._menu(state.language))
+        segments.append(self._menu(state.language, short=True))
         turn = Turn(segments, intent="case", citations=state.citations, summary=summary,
                     facts=merged.as_dict(), verdicts=[v.as_dict() for v in verdicts])
         await self._maybe_polish(turn, merged, verdicts)
         return turn
 
+    def _cite(self, verdict: rules.Verdict, with_title: bool = False) -> str:
+        if not verdict.citations:
+            return ""
+        art = self.index.get(verdict.citations[0])
+        if with_title and art is not None:
+            # Readable aloud: no parentheticals, no trailing "등".
+            title = re.sub(r"\s*\([^)]*\)", "", art.title).replace(" 등", "").strip()
+            if 0 < len(title) <= 26:
+                return f"{art.citation}, {title}"
+        return verdict.citations[0]
+
+    def _scenario_notes(self, facts: rules.Facts) -> tuple:
+        """Sentences a known scenario needs beyond the generic verdict blocks.
+
+        Returns the extra sentences and the verdict codes they already cover, so
+        the caller is not read the same duty twice.
+        """
+        notes: List[str] = []
+        covered: set = set()
+        if facts.cashout and "vasp" in facts.channels and "foreign" in facts.channels:
+            covered |= {"TRAVEL_RULE", "FX_REPORT", "CDD"}
+            notes.append("해외 계좌로 넘어가는 구간은 특정금융정보법 제5조의3 전신송금 정보 제공과 "
+                         "외국환거래법 제16조 신고 대상인지 함께 보셔야 합니다. "
+                         "송금인과 수취인의 성명·계좌번호가 실제 거래 상대와 맞는지도 이 단계에서 확인합니다.")
+            if facts.cash:
+                notes.append("1천만 원 이상이거나 새로 만든 계좌에서 나간 자금이면 고객확인 기록과 "
+                             "자금원천 증빙을 먼저 확인하세요. 근거는 특정금융정보법 제5조의2입니다.")
+            else:
+                notes.append("코인을 현금화한 거래는 지폐를 직접 주고받은 것이 아니어서 "
+                             "고액현금거래보고 대상은 아닙니다. 대신 1천만 원 이상이면 고객확인 기록과 "
+                             "코인 매도대금의 자금원천 증빙을 확인하세요.")
+        return notes, covered
+
     def _verdict_speech(self, facts: rules.Facts, verdicts: List[rules.Verdict],
                         lang: str) -> List[str]:
+        """결론 → 근거 조문 → 실무 조치를 한 흐름으로 이어 말한다.
+
+        The second live call heard only "현금이라면 두 가지가 걸립니다" before the
+        caller talked over it, because the answer opened with a preamble and then
+        named the duties one fragment at a time.  A consultation answer has to
+        lead with the conclusion, say what the article requires, and end with the
+        step to take — in that order and in full sentences.
+        """
         en = lang.startswith("en")
         if not verdicts:
             if en:
@@ -394,13 +465,10 @@ class ComplianceAgent:
             return ["판단에 필요한 정보가 조금 부족합니다.", "금액과 거래 방법을 말씀해 주시겠어요?"]
 
         top = verdicts[0]
-        head_facts = facts.describe()
-        segments: List[str] = []
         if en:
             label, basis, action = VERDICT_EN.get(top.code, (top.label, top.basis, top.action))
-            segments.append(f"With {facts.effective_total:,} won, the headline is: {label}.")
-            segments.append(basis)
-            segments.append(f"Reference: {citation_en(top.citations[0])}.")
+            segments = [f"With {facts.effective_total:,} won, the headline is: {label}.", basis,
+                        f"Reference: {citation_en(top.citations[0])}."]
             if len(verdicts) > 1:
                 second = verdicts[1]
                 label2, basis2, _ = VERDICT_EN.get(second.code, (second.label, second.basis, second.action))
@@ -408,25 +476,86 @@ class ComplianceAgent:
             segments.append(action)
             return segments
 
-        prefix = f"{head_facts}이라면" if head_facts else "말씀하신 정황이라면"
-        if len(verdicts) == 1:
-            segments.append(f"{prefix} {top.label}입니다.")
-        else:
-            segments.append(f"{prefix} 우선 두 가지가 걸립니다.")
-            segments.append(f"먼저 {top.label}입니다.")
-        segments.append(f"{top.basis} 근거는 {top.citations[0]}입니다.")
+        subject = _case_subject(facts)
+        notes, covered = self._scenario_notes(facts)
+        visible = [v for v in verdicts if v.code not in covered] or verdicts
+        top = visible[0]
+
+        segments: List[str] = [f"{subject} {top.label}입니다."]
+        segments.append(f"{top.basis} 근거는 {self._cite(top, with_title=True)} 조항입니다.")
         segments.append(top.action)
-        if len(verdicts) > 1:
-            second = verdicts[1]
-            segments.append(f"그다음, {second.label}입니다. {second.basis}")
+
+        if len(visible) > 1:
+            second = visible[1]
+            line = f"이어서 {second.label}입니다. {second.basis}"
             if second.citations:
-                seg = f"근거는 {second.citations[0]}입니다."
-                if seg not in segments:
-                    segments.append(seg)
-        if len(verdicts) > 2:
-            rest = ", ".join(v.label for v in verdicts[2:])
-            segments.append(f"그 밖에 {rest}도 함께 확인하세요.")
+                line += f" 근거는 {self._cite(second, with_title=True)} 조항입니다."
+            # Keep the answer to roughly a minute of speech: the action of the
+            # second duty is stated only when nothing else follows it.
+            if len(visible) == 2 and not notes:
+                line += f" {second.action}"
+            segments.append(line)
+
+        segments.extend(notes)
+
+        rest = visible[2:]
+        if rest:
+            segments.append("그 밖에 " + ", ".join(v.label for v in rest) + "도 함께 확인하세요.")
+        segments.append("수취인이나 자금 출처에서 더 걸리는 부분이 있으면 말씀해 주세요.")
         return segments
+
+    def _reference_answer(self, state: CallState, facts: rules.Facts) -> Turn:
+        """"기준이 어떻게 되나요?" — the thresholds themselves, case amount untouched."""
+        citations = ["특정금융정보법 제4조의2", "특정금융정보법 제4조",
+                     "특정금융정보법 제5조의3", "특정금융정보법 제5조의2"]
+        for c in citations:
+            if c not in state.citations:
+                state.citations.append(c)
+
+        if state.language.startswith("en"):
+            segments = [
+                "Here are the thresholds. Cash of 10 million won or more to one customer in one "
+                "business day is a CTR, due within 30 days.",
+                "An STR has no minimum amount: a reasonable ground is enough, and it is due without delay.",
+                "A wire transfer above the delegated amount needs sender and recipient details sent to "
+                "the receiving institution.",
+                "Customer due diligence applies to a new account or a one-off transaction of 10 million won or more.",
+            ]
+            if state.facts.amounts:
+                segments.append(f"Your transaction stays at {state.facts.effective_total:,} won; "
+                                "a threshold figure is not added to it.")
+            elif facts.reference_amounts:
+                segments.append("That figure is the cash-reporting threshold, not your transaction. "
+                                "Tell me the amount you handled and I will judge it.")
+            segments.append(self._menu(state.language, short=True))
+            return Turn(segments, intent="reference", citations=citations,
+                        facts=state.facts.as_dict(), verdicts=[v.as_dict() for v in state.verdicts])
+
+        segments = ["기준부터 정리해 드리겠습니다.",
+                    "고액현금거래보고는 현금등 1천만 원 이상을 같은 고객, 1거래일 기준으로 주고받으면 대상이고, "
+                    "거래일부터 30일 이내에 보고합니다. 근거는 특정금융정보법 제4조의2입니다.",
+                    "의심거래보고는 금액 기준이 없습니다. 불법재산이라는 합당한 근거가 있으면 "
+                    "금액과 상관없이 지체 없이 보고합니다. 근거는 같은 법 제4조입니다.",
+                    "전신송금은 500만 원 범위에서 대통령령이 정한 금액 이상이면 송금인과 수취인의 "
+                    "성명·계좌번호를 수취 금융회사에 제공해야 합니다. 근거는 제5조의3입니다.",
+                    "고객확인은 계좌를 새로 열거나 1천만 원 이상 일회성 거래를 할 때 "
+                    "신원과 실소유자를 확인하는 의무입니다. 근거는 제5조의2입니다."]
+        if state.facts.amounts:
+            total = won_words(state.facts.effective_total)
+            count = f" {state.facts.count}건" if state.facts.count and state.facts.count > 1 else " 한 건"
+            segments.append(f"말씀하신 거래 금액은 {total}{count}으로 그대로 두었습니다. "
+                            "기준 금액은 거래 금액에 더하지 않고, 판단도 말씀하신 금액 기준으로 보시면 됩니다.")
+            if state.verdicts:
+                head = state.verdicts[0]
+                cite = head.citations[0] if head.citations else "특정금융정보법 제4조"
+                segments.append(f"앞서 말씀드린 대로 이 건은 {head.label}입니다. 근거는 {cite}입니다.")
+        else:
+            quoted = won_words(facts.reference_amounts[0]) if facts.reference_amounts else "그 금액"
+            segments.append(f"말씀하신 {quoted}은 현금등 보고 기준 금액입니다. "
+                            "실제로 오간 금액이 얼마였는지 말씀해 주시면 그 금액으로 다시 판단해 드리겠습니다.")
+        segments.append(self._menu(state.language, short=True))
+        return Turn(segments, intent="reference", citations=citations,
+                    facts=state.facts.as_dict(), verdicts=[v.as_dict() for v in state.verdicts])
 
     def _summary_text(self, facts: rules.Facts, verdicts: List[rules.Verdict],
                       lang: str) -> str:
@@ -446,11 +575,12 @@ class ComplianceAgent:
         if facts.effective_total:
             # Spoken on DTMF 1, so the amount is written as it is read instead of
             # repeating a digit form and a Hangul form side by side.
-            from .speech import won_words
             lines.append(f"- 금액: {won_words(facts.effective_total)}"
                          + (f" ({facts.count}건)" if facts.count else ""))
         if facts.cash:
             lines.append("- 형태: 현금")
+        elif facts.cashout:
+            lines.append("- 형태: 가상자산 현금화")
         if facts.channels:
             lines.append(f"- 채널: {', '.join(sorted(facts.channels))}")
         for v in verdicts:
@@ -501,8 +631,32 @@ def _merge_facts(old: rules.Facts, new: rules.Facts) -> rules.Facts:
         new_account=old.new_account or new.new_account,
         dormant_account=old.dormant_account or new.dormant_account,
         split_hint=old.split_hint or new.split_hint,
+        cashout=old.cashout or new.cashout,
+        reference_amounts=list(dict.fromkeys(old.reference_amounts + new.reference_amounts)),
     )
     return merged
+
+
+def _case_subject(facts: rules.Facts) -> str:
+    """The case as one spoken noun phrase: "말씀하신 천이백만 원 규모의 … 건은"."""
+    channels = facts.channels
+    if "vasp" in channels and facts.cashout and "foreign" in channels:
+        mode = "가상자산 현금화 후 해외 송금"
+    elif "vasp" in channels and facts.cashout:
+        mode = "가상자산 현금화"
+    elif "vasp" in channels:
+        mode = "가상자산 거래"
+    elif "foreign" in channels:
+        mode = "해외 송금"
+    else:
+        mode = "거래"
+    if facts.cash and "현금" not in mode:
+        mode = "현금 " + mode
+    amount = facts.effective_total
+    prefix = f"{won_words(amount)} 규모의 " if amount else ""
+    if facts.count and facts.count >= 2:
+        return f"말씀하신 {prefix}{mode} {facts.count}건은"
+    return f"말씀하신 {prefix}{mode} 건은"
 
 
 def _missing_slot(facts: rules.Facts) -> Optional[str]:
