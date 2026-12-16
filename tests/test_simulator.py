@@ -1,6 +1,7 @@
 """The browser simulator speaks the same brain over its own small protocol."""
 
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -42,7 +43,8 @@ def test_simulator_streams_greeting_tokens_and_turn_panel(client):
                 break
         spoken = "".join(tokens)
         assert "110-123" not in spoken
-        assert "2,700" in spoken
+        assert "이천칠백만 원" in spoken
+        assert not re.search(r"\d,\d{3}", spoken)
 
 
 def test_simulator_dtmf_summary(client):

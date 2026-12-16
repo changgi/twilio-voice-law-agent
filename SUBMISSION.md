@@ -95,7 +95,7 @@ answer instead of a wall of Korean.
 
 ### Accomplishments
 
-* 92 automated tests: protocol validation, TwiML escaping, signature check, PII masking
+* 133 automated tests: protocol validation, TwiML escaping, signature check, PII masking
   matrix, amount parsing, every rule, off-topic abstention, LLM citation guard, and two
   end-to-end conversations over a real WebSocket (including reconnect and handoff).
 * A browser simulator (`/simulator`) that runs the same brain, so the demo and the

@@ -17,7 +17,7 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 | 사용 API | Twilio ConversationRelay (WebSocket), TwiML `<Connect><ConversationRelay>` |
 | 언어 | 한국어 우선, 영어 통화 자동 전환 |
 | 지식 근거 | 7개 법령 · 45개 조문 (국가법령정보센터 원문) |
-| 테스트 | `pytest` **92 항목 전부 통과** |
+| 테스트 | `pytest` **133 항목 전부 통과** |
 
 ---
 
@@ -42,9 +42,9 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 ```
 나      여보세요? 손님이 현금으로 구백만 원씩 세 번 나눠서 넣었는데 어떻게 해야 하나요?
 
-감독관   금액 2,700만 원, 3건, 현금, 분할 정황이라면 우선 두 가지가 걸립니다.
+감독관   금액 이천칠백만 원, 3건, 현금, 분할 정황이라면 우선 두 가지가 걸립니다.
         먼저 고액현금거래 보고(CTR) 대상입니다.
-        현금등 2,700만 원으로 1거래일 기준 1천만원 이상입니다. 근거는 특정금융정보법 제4조의2입니다.
+        현금등 이천칠백만 원으로 1거래일 기준 천만원 이상입니다. 근거는 특정금융정보법 제4조의2입니다.
         거래일부터 30일 이내에 CTR로 보고하세요.
         그다음, 보고 회피 목적 분할 의심 — 그 사실도 보고입니다. …
         그 밖에 고객확인(CDD) 이행 확인도 함께 확인하세요.
@@ -146,12 +146,13 @@ app/
   rules.py         금액 파서(한국어 수사) + 결정론 규칙
   retrieval.py     BM25 + 동의어 + 조문 부스트
   privacy.py       마스킹·누출 가드·집계
+  speech.py        음성 출력용 금액 표기 (2,700만 원 → 이천칠백만 원)
   twiml.py         TwiML 생성(XML 이스케이프)
   signature.py     X-Twilio-Signature 검증
   outbound.py      아웃바운드 발신(심사자 트리거)
   static/          index.html · simulator.html
 data/kofiu_legal_db.json
-tests/             92 항목
+tests/             133 항목
 scripts/           demo_call.py · screenshot_simulator.py · make_architecture.py
 docs/              architecture.png · simulator.png
 ```

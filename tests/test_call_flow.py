@@ -103,7 +103,8 @@ def test_personal_data_never_reaches_the_speaker(client):
         assert "110-123" not in answer
         assert "456789" not in answer
         assert "가렸" in answer          # the agent tells the caller it masked
-        assert "2,700" in answer          # the amount is preserved and spoken
+        assert "이천칠백만 원" in answer    # the amount is preserved, read as a Korean speaker says it
+        assert not re.search(r"\d,\d{3}", answer)   # no digit groups for the TTS to misread
 
 
 def test_human_handoff_ends_the_session(client):
@@ -131,7 +132,7 @@ def test_interrupt_stops_the_agent_and_keeps_state(client):
                                  "voicePrompt": "가상자산 거래소에서 금 2억원이 빠져나갔습니다"}))
         answer, _ = _consume(ws)
         assert "가상자산이용자보호법 제12조" in answer
-        assert "2억" in answer
+        assert "이억" in answer
 
 
 def test_reconnect_resumes_the_case(client):

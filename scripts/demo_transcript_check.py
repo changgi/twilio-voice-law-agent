@@ -31,7 +31,7 @@ async def turn(ws, payload, label):
             meta = msg
         elif kind == "token":
             reply.append(msg.get("token", ""))
-            if msg.get("last") and meta:
+            if msg.get("last"):
                 break
         elif kind == "end":
             ended = True

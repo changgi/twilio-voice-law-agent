@@ -444,9 +444,11 @@ class ComplianceAgent:
 
         lines = ["준법 상담 요약"]
         if facts.effective_total:
-            lines.append(f"- 금액: {facts.effective_total:,}원"
-                         + (f" ({facts.count}건)" if facts.count else "")
-                         + f" — {rules.won_text(facts.effective_total)}")
+            # Spoken on DTMF 1, so the amount is written as it is read instead of
+            # repeating a digit form and a Hangul form side by side.
+            from .speech import won_words
+            lines.append(f"- 금액: {won_words(facts.effective_total)}"
+                         + (f" ({facts.count}건)" if facts.count else ""))
         if facts.cash:
             lines.append("- 형태: 현금")
         if facts.channels:

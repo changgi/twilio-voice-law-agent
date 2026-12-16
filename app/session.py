@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Dict, List, Optional
 
-from . import privacy, protocol
+from . import privacy, protocol, speech
 from .agent import CallState, ComplianceAgent, Turn
 from .config import Settings
 
@@ -176,7 +176,11 @@ class CallSession:
     # -- outbound speech -------------------------------------------------
     async def _speak(self, turn: Turn, started: float) -> None:
         self._stop_speaking.clear()
-        segments = [s for s in turn.segments if s and s.strip()]
+        # Everything spoken leaves through here, so this is where display text
+        # becomes speech text: "2,700만 원" -> "이천칠백만 원".  A TTS engine
+        # reads the digit groups (and the comma) wrong often enough that a
+        # caller heard the threshold 1천만원 come back as "10,000만원".
+        segments = [speech.normalize_for_speech(s) for s in turn.segments if s and s.strip()]
         if not segments:
             return
         self._speech = asyncio.create_task(self._stream(segments, started))
