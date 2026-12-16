@@ -1,7 +1,7 @@
 import pytest
 
 from app.rules import (CTR_THRESHOLD, evaluate_text, extract_amounts, extract_facts,
-                       extra_verdicts, parse_korean_number)
+                       extra_verdicts, is_reference_question, parse_korean_number)
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -117,6 +117,41 @@ def test_threshold_question_amount_is_a_reference_not_a_payment():
 
 def test_a_transaction_reporting_the_threshold_keeps_its_amount():
     facts = extract_facts("현금 천만 원 넣었는데 보고 기준이 어떻게 되나요?")
+    assert facts.amounts == [10_000_000]
+    assert facts.reference_amounts == []
+
+
+# --- third live call: the recognizer cut the question off ------------------
+
+@pytest.mark.parametrize("fragment", [
+    "그럼 천만 원 기준은",          # what the third call actually delivered
+    "천만 원 기준",
+    "1000만 원 기준은",
+    "천만 원 한도는",
+    "그럼 천만 원 기준이",
+])
+def test_a_cut_off_threshold_question_is_still_a_reference(fragment):
+    facts = extract_facts(fragment)
+    assert is_reference_question(fragment) is True
+    assert facts.amounts == []                    # 1,200 + 1,000 이 아니어야 한다
+    assert facts.reference_amounts == [10_000_000]
+
+
+def test_a_cut_off_question_drops_the_figure_even_when_it_is_not_a_statute_value():
+    facts = extract_facts("그럼 이천만 원 기준은")
+    assert facts.amounts == []
+    assert facts.reference_amounts == [20_000_000]
+
+
+def test_a_clarification_about_the_threshold_keeps_the_case_amount_alone():
+    # "천만 원 기준은 제가 말씀드린 금액은 천이백만 원 하나뿐입니다"
+    facts = extract_facts("천만 원 기준은 제가 말씀드린 금액은 천이백만 원 하나뿐입니다")
+    assert facts.reference_amounts == [10_000_000]
+    assert facts.amounts == [12_000_000]          # 기준 금액은 거래 금액이 아니다
+
+
+def test_a_cut_off_sentence_that_reports_a_transaction_keeps_its_amount():
+    facts = extract_facts("현금 천만 원 넣었는데 기준은")
     assert facts.amounts == [10_000_000]
     assert facts.reference_amounts == []
 

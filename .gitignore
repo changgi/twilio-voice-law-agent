@@ -6,3 +6,5 @@ __pycache__/
 docs/*.tmp
 *.log
 recordings/
+# 3차 실통화(demo-call-3) 녹음·영상 — 데모 편집용 원본이라 저장소에는 넣지 않는다 (약 17MB)
+/demo-call-3/

@@ -246,10 +246,18 @@ class ComplianceAgent:
 
         facts, verdicts = rules.evaluate_text(text)
         extra = rules.extra_verdicts(text)
-        if rules.is_reference_question(text) and (facts.reference_amounts or state.facts.amounts):
-            # "그럼 천만 원 기준은 어떻게 되나요?" — a question about the rule, not
-            # a new transaction.  Answering it as a case is what turned 1,200만
-            # into 2,200만 on the second live call.
+        # A question about the rule's own threshold answers the thresholds and
+        # leaves the case amount alone.  That has to hold for the finished
+        # question, for a clarification that only restates the amount already on
+        # the table ("천만 원 기준은, 제가 말씀드린 금액은 천이백만 원
+        # 하나뿐입니다") and for the fragment the recognizer cuts short ("그럼
+        # 천만 원 기준은") — on the third live call that fragment was answered as
+        # a new case and turned 1,200만 원 into 2,200만 원.
+        new_information = bool(
+            any(a not in state.facts.amounts for a in facts.amounts)
+            or facts.count is not None or facts.cash or facts.channels
+            or facts.split_hint or facts.suspicion or facts.new_account)
+        if rules.is_reference_question(text) and not new_information:
             return self._reference_answer(state, facts)
         continuation = bool(state.facts.amounts) and (
             facts.count is not None or facts.cash or bool(facts.channels))
@@ -529,6 +537,12 @@ class ComplianceAgent:
         for c in citations:
             if c not in state.citations:
                 state.citations.append(c)
+        # A threshold sentence may also restate the case amount ("천만 원 기준은,
+        # 제게 말씀드린 금액은 천이백만 원 하나뿐입니다").  The threshold figures
+        # are already out of `facts.amounts`, so only the case amount is kept and
+        # nothing is added on top of it.
+        if facts.amounts:
+            state.facts = _merge_facts(state.facts, rules.Facts(amounts=facts.amounts))
 
         if state.language.startswith("en"):
             segments = [
@@ -570,6 +584,7 @@ class ComplianceAgent:
         else:
             quoted = won_words(facts.reference_amounts[0]) if facts.reference_amounts else "그 금액"
             segments.append(f"말씀하신 {quoted}은 현금등 보고 기준 금액입니다. "
+                            "거래 금액에는 더하지 않았습니다. "
                             "실제로 오간 금액이 얼마였는지 말씀해 주시면 그 금액으로 다시 판단해 드리겠습니다.")
         segments.append(self._menu(state.language, short=True))
         return Turn(segments, intent="reference", citations=citations,

@@ -191,6 +191,42 @@ async def test_threshold_question_without_a_case_still_answers_thresholds(agent)
     assert "실제로 오간 금액" in _spoken(turn)
 
 
+# --- third live call: "그럼 천만 원 기준은" arrived cut off -----------------
+
+@pytest.mark.asyncio
+async def test_a_cut_off_threshold_question_does_not_become_a_second_case(agent):
+    """demo-call-3: 1,200만 원 + 기준 질문의 1,000만 원 = 2,200만 원으로 오합산."""
+    s = state()
+    first = await agent.respond(s, "어제 거래소에서 천이백만 원어치 코인을 현금화해")
+    assert first.facts["effective_total"] == 12_000_000
+
+    second = await agent.respond(s, "그럼 천만 원 기준은")
+    assert second.intent == "reference"
+    assert s.facts.amounts == [12_000_000]
+    assert s.facts.effective_total == 12_000_000
+    text = _spoken(second)
+    assert "천이백만 원" in text
+    assert "이천이백" not in text and "2,200" not in text
+    # 기준 4종(CTR·STR·전신송금·고객확인)을 조문과 함께 안내한다
+    assert "제4조의2" in text and "30일" in text
+    assert "제4조" in text and "금액 기준이 없습니다" in text
+    assert "제5조의3" in text and "제5조의2" in text
+    assert "기준 금액은 거래 금액에 더하지 않고" in text
+
+
+@pytest.mark.asyncio
+async def test_a_threshold_clarification_keeps_the_one_amount(agent):
+    s = state()
+    await agent.respond(s, "어제 거래소에서 천이백만 원어치 코인을 현금화해")
+    turn = await agent.respond(
+        s, "천만 원 기준은 제가 말씀드린 금액은 천이백만 원 하나뿐입니다")
+    assert turn.intent == "reference"
+    assert s.facts.amounts == [12_000_000]
+    text = _spoken(turn)
+    assert "천이백만 원" in text and "이천이백" not in text
+    assert "제4조의2" in text and "제5조의2" in text
+
+
 @pytest.mark.asyncio
 async def test_acknowledgement_keeps_the_line_instead_of_abstaining(agent):
     # "네, 듣고 있어요" used to fall through to the off-topic abstention.

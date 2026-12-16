@@ -246,15 +246,41 @@ _REFERENCE_Q = ("기준", "한도", "임계", "최소금액", "최소 금액", "
                 "얼마이상", "금액기준", "금액 기준", "threshold", "minimum amount")
 _QUESTION_MARKERS = ("어떻게", "얼마", "뭐", "무엇", "어느", "되나요", "인가요", "있나요",
                      "일까요", "까요", "?", "how", "what", "which")
+# A sentence the recognizer cut off ends on the very word that names the rule
+# ("그럼 천만 원 기준은").  On the third live call exactly that fragment was
+# delivered as a whole turn, so the 1천만 원 threshold was read as a second
+# payment and the case became 2,200만 원 instead of 1,200만 원.
+_THRESHOLD_TAIL = re.compile(
+    r"(?:기준|한도|임계값?|최소금액)\s*(?:은|는|이|가|도|요|에는|이라도|까지)?\s*[.?!,~…]*$"
+)
+
+
+def ends_with_threshold_word(text: str) -> bool:
+    """The utterance stops on "기준/한도" — a question the recognizer cut short."""
+    return bool(_THRESHOLD_TAIL.search(re.sub(r"\s+", "", text.lower())))
 
 
 def is_reference_question(text: str) -> bool:
-    """True when the caller is asking about a reporting threshold itself."""
+    """True when the caller is asking about a reporting threshold itself.
+
+    Three shapes reach the same answer: a finished question
+    ("천만 원 기준은 어떻게 되나요?"), a fragment the recognizer cut before any
+    verb ("그럼 천만 원 기준은"), and a clarification about the threshold
+    ("천만 원 기준은, 제가 말씀드린 금액은 천이백만 원 하나뿐입니다").  None of
+    them reports a payment, so none of their figures belong to the case.
+    """
     flat = re.sub(r"\s+", "", text.lower())
     asked = any(w.replace(" ", "") in flat for w in _REFERENCE_Q)
     if not asked:
         return False
-    return any(w.replace(" ", "") in flat for w in _QUESTION_MARKERS)
+    if any(w.replace(" ", "") in flat for w in _QUESTION_MARKERS):
+        return True
+    if ends_with_threshold_word(text):
+        return True
+    # No question marker and no cut-off: still a threshold inquiry when the
+    # sentence reports no transaction of its own.  A sentence that does report
+    # one ("현금 천만 원 넣었는데 기준이 어떻게…") keeps its amount.
+    return not _states_a_transaction(text)
 
 
 _REPORT_VERB = ("보냈", "보내", "넣었", "넣으", "입금했", "입금하", "출금했", "출금하",
@@ -316,9 +342,13 @@ def extract_facts(text: str) -> Facts:
     if is_reference_question(text) and facts.amounts and not _states_a_transaction(text):
         thresholds = {CTR_THRESHOLD, TRAVEL_RULE_MIN}
         refs = [a for a in facts.amounts if a in thresholds]
+        if not refs and ends_with_threshold_word(text):
+            # "그럼 이천만 원 기준은" — cut off before any verb, so whatever
+            # figure was quoted belongs to the question, not to the case.
+            refs = list(facts.amounts)
         if refs:
             facts.reference_amounts = refs
-            facts.amounts = [a for a in facts.amounts if a not in thresholds]
+            facts.amounts = [a for a in facts.amounts if a not in refs]
     return facts
 
 

@@ -183,9 +183,28 @@ def test_virtual_asset_remittance_call_answers_and_keeps_one_amount(client):
         assert not re.search(r"\d,\d{3}", answer2)
 
 
+def test_cut_off_threshold_fragment_stays_off_the_case_amount(client):
+    """demo-call-3 reproduced: the fragment "그럼 천만 원 기준은" became 2,200만 원."""
+    with client.websocket_connect("/ws") as ws:
+        ws.send_text(json.dumps({"type": "setup", "sessionId": "VX7", "callSid": "CA-e2e-7"}))
+        ws.send_text(json.dumps({
+            "type": "prompt", "last": True,
+            "voicePrompt": "어제 거래소에서 천이백만 원어치 코인을 현금화해",
+        }))
+        answer, _ = _consume(ws)
+        assert "천이백만 원" in answer
+
+        ws.send_text(json.dumps({"type": "prompt", "last": True,
+                                 "voicePrompt": "그럼 천만 원 기준은"}))
+        answer2, _ = _consume(ws)
+        assert "이천이백" not in answer2 and "2,200" not in answer2
+        assert "천이백만 원" in answer2
+        assert "제4조의2" in answer2 and "제5조의3" in answer2 and "제5조의2" in answer2
+        assert not re.search(r"\d,\d{3}", answer2)
+
+
 def test_tts_frames_follow_sentences_not_fragments():
     from app.session import _chunks
-
     # short answer stays one frame: no artificial pause in the middle
     assert _chunks("금액은 천만 원입니다. 기준은 30일입니다.") == ["금액은 천만 원입니다. 기준은 30일입니다."]
     # long answer splits only between sentences
