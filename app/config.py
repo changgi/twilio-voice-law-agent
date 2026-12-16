@@ -37,6 +37,27 @@ def _float(name: str, default: float) -> float:
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 
+# Hosting platforms that mount secrets as files instead of environment
+# variables (Render "Secret Files" does both: /etc/secrets/<name> and a copy
+# at the app root) are read from here when the environment variable is empty.
+SECRETS_DIR = Path(os.getenv("SECRETS_DIR", "/etc/secrets"))
+
+
+def _env_or_file(name: str) -> str:
+    """Environment variable first, then a mounted secret file."""
+    value = os.getenv(name, "").strip()
+    if value:
+        return value
+    for candidate in (SECRETS_DIR / name, SECRETS_DIR / name.lower(), ROOT / name.lower()):
+        try:
+            if candidate.is_file():
+                text = candidate.read_text(encoding="utf-8").strip()
+                if text:
+                    return text
+        except OSError:
+            continue
+    return ""
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -99,7 +120,7 @@ class AgentProfile:
 
 def load_settings() -> Settings:
     return Settings(
-        twilio_auth_token=os.getenv("TWILIO_AUTH_TOKEN", ""),
+        twilio_auth_token=_env_or_file("TWILIO_AUTH_TOKEN"),
         twilio_account_sid=os.getenv("TWILIO_ACCOUNT_SID", ""),
         twilio_from_number=os.getenv("TWILIO_FROM_NUMBER", ""),
         require_signature=_flag("REQUIRE_SIGNATURE", False),
