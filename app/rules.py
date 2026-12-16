@@ -406,7 +406,7 @@ def evaluate(facts: Facts) -> List[Verdict]:
     if str_trigger:
         if cashout_abroad and not facts.suspicion:
             basis = ("가상자산을 현금화해 해외로 빼내는 구조는 자금 출처와 수취인 확인이 어려워 "
-                     "STR 검토 대상이 되는 전형적인 유형입니다. 금액 기준 없이 합당한 근거가 있으면 지체 없이 보고합니다.")
+                     "전형적인 의심 유형으로 봅니다. 금액 기준 없이 합당한 근거가 있으면 지체 없이 보고합니다.")
         else:
             basis = "금액 기준 없이 '합당한 근거'가 있으면 지체 없이 보고해야 합니다."
         out.append(Verdict(
@@ -448,7 +448,7 @@ def evaluate(facts: Facts) -> List[Verdict]:
     # 6) Virtual assets
     if "vasp" in facts.channels:
         if facts.cashout:
-            basis = ("가상자산을 현금화한 거래는 거래소의 이상거래 감시와 자금세탁 감시 두 축에서 봐야 합니다. "
+            basis = ("가상자산을 현금화한 거래는 거래소의 이상거래 감시와 자금세탁 감시 두 축에서 봐야 하고, "
                      "불공정거래 혐의가 의심되면 금융위·금감원에 지체 없이 통보해야 합니다.")
         else:
             basis = "가상자산사업자는 이상거래를 상시 감시하고, 불공정거래 혐의가 의심되면 금융위·금감원에 통보해야 합니다."
