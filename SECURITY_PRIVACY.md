@@ -56,6 +56,9 @@ caller speech ──► Twilio STT ──► prompt(voicePrompt) ──► priva
 
 - **통화 녹음**: 이 서비스는 녹음하지 않지만, **Twilio 계정에서 통화 녹음이 켜져 있으면 Twilio가
   보관**합니다. 실서비스에서는 콘솔에서 녹음을 끄거나 보존 정책을 기관 규정에 맞추세요.
+  데모 패키지용 테스트 통화 1건은 `ENABLE_TEST_RECORDING=true`로 **Twilio 쪽에서만** 녹음합니다
+  (앱은 오디오를 받지 않고, 녹음 SID·길이·채널 수 메타데이터만 `/stats`에 남깁니다). 촬영이 끝나면
+  `false`로 되돌려 재배포합니다. 켜져 있는 동안에는 인사말과 개인정보 답변이 녹음 사실을 먼저 알립니다.
 - **STT 사업자**: 음성은 Twilio ConversationRelay를 통해 Deepgram/Google STT로 전송됩니다.
   이는 Twilio의 처리 범위이며, 기관 규정상 별도 위탁 검토가 필요할 수 있습니다.
 - **전화번호 자체**: 발신번호·착신번호는 Twilio가 처리합니다.
@@ -66,6 +69,7 @@ caller speech ──► Twilio STT ──► prompt(voicePrompt) ──► priva
 - [ ] `REQUIRE_SIGNATURE=true`
 - [ ] `TRIGGER_PASSWORD` 설정(또는 트리거 비활성 유지)
 - [ ] Twilio 콘솔 통화 녹음 OFF, 로그 보존 정책 확인
+- [ ] `ENABLE_TEST_RECORDING`이 꺼져 있는지 확인(기본 `false`)
 - [ ] `LLM_ENABLED=false` 또는 기관 승인된 모델만
 - [ ] 리버스 프록시에서 액세스 로그의 쿼리스트링 최소화(`/twiml`은 파라미터가 붙음)
 - [ ] `/stats`를 공개하지 않거나 내부망으로 제한

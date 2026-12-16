@@ -334,6 +334,18 @@ class ComplianceAgent:
 
     def _privacy_answer(self, state: CallState) -> Turn:
         """"Does this get kept?"" — answered from what the app actually does, never guessed."""
+        # While the temporary test recording is on, the line itself IS being
+        # recorded, so the answer has to say so instead of the product line.
+        if self.settings.test_recording_enabled:
+            if state.language.startswith("en"):
+                return Turn([
+                    "This test call is being recorded for our demo video.",
+                    "The recording is discarded after review, and the service itself stores nothing you say: it stays in memory and is dropped when the call ends, leaving only masking counts and the verdicts.",
+                ], intent="privacy")
+            return Turn([
+                "이번 테스트 통화는 데모 영상 제작을 위해 녹음되고 있습니다.",
+                "녹음 파일은 확인 후 폐기하고, 서비스에는 말씀하신 원문이 저장되지 않습니다. 메모리에만 있다가 통화가 끝나면 지워지고, 남는 것은 마스킹 건수와 판단 결과뿐입니다.",
+            ], intent="privacy")
         if state.language.startswith("en"):
             return Turn([
                 "This call is not recorded, and what you say is masked before it reaches the rules.",

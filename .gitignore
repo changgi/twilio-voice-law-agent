@@ -5,3 +5,4 @@ __pycache__/
 .pytest_cache/
 docs/*.tmp
 *.log
+recordings/

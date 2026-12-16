@@ -99,6 +99,16 @@ class Settings:
     # the call ends.
     audit_log_path: str = ""  # empty = aggregate counters only, no file
 
+    # --- Temporary call recording (test/demo package only) -------------
+    # Off by default, and deliberately not part of the product's data path:
+    # when on, /twiml asks Twilio to record the line itself (dual channel)
+    # before ConversationRelay takes over, the greeting says so, and the
+    # privacy answer says so too.  Turn it off (and redeploy) after the test
+    # call so that the service keeps the "nothing stored" behaviour.
+    test_recording_enabled: bool = False
+    recording_notice: str = "이 통화는 테스트를 위해 녹음됩니다. "
+    recording_status_path: str = "/recording-status"
+
     # --- Access -------------------------------------------------------
     trigger_password: str = ""  # empty = outbound trigger disabled
 
@@ -145,6 +155,9 @@ def load_settings() -> Settings:
         llm_timeout_s=_float("LLM_TIMEOUT_S", 6.0),
         audit_log_path=os.getenv("AUDIT_LOG_PATH", ""),
         trigger_password=os.getenv("TRIGGER_PASSWORD", ""),
+        test_recording_enabled=_flag("ENABLE_TEST_RECORDING", False),
+        recording_notice=os.getenv("TEST_RECORDING_NOTICE", "이 통화는 테스트를 위해 녹음됩니다. "),
+        recording_status_path=os.getenv("RECORDING_STATUS_PATH", "/recording-status"),
     )
 
 

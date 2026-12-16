@@ -93,6 +93,7 @@ pytest -q                                        # 90 passed
 | `TWILIO_ACCOUNT_SID` / `TWILIO_FROM_NUMBER` | 아웃바운드 | `/api/call` 트리거용 |
 | `REQUIRE_SIGNATURE` | 아니오 | `true`면 서명 없는 요청·핸드셰이크 거부 |
 | `TRIGGER_PASSWORD` | 아니오 | 설정 시 `/api/call` 활성화 |
+| `ENABLE_TEST_RECORDING` | 아니오 | **테스트 통화 1건용 임시 스위치** — `true`면 `/twiml`이 `<Connect>` 앞에 `<Start><Recording channels="dual">`를 넣어 통화를 Twilio에 녹음하고(인사말·개인정보 답변이 녹음 사실을 알림), 상태 콜백은 `/recording-status`로 받습니다. 기본 `false` |
 | `TTS_VOICE` | 아니오 | 기본 `ko-KR-Wavenet-A` (Twilio 지원 보이스로 교체) |
 | `RETRIEVE_THRESHOLD` | 아니오 | 기권 임계(기본 12.0) |
 | `LLM_ENABLED` / `LLM_PROVIDER` / `LLM_MODEL` | 아니오 | 켜면 표현만 다듬음(기본 꺼짐) |

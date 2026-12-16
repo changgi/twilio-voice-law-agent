@@ -17,8 +17,9 @@ import json
 import logging
 import secrets
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
@@ -39,6 +40,7 @@ agent = ComplianceAgent(settings)
 stats = Stats()
 store = SessionStore()
 LEDGER = privacy.PrivacyLedger()
+RECORDING_EVENTS: List[Dict[str, str]] = []
 STATIC = Path(__file__).resolve().parent / "static"
 
 
@@ -52,9 +54,18 @@ def _ws_url() -> str:
 
 
 def _twiml_response(parameters: Dict[str, str] | None = None) -> PlainTextResponse:
+    greeting = settings.welcome_greeting
+    recording_callback = None
+    if settings.test_recording_enabled:
+        # Announce it inside the recording, and ask Twilio to report the
+        # recording's status to us.  Metadata only; the audio stays at Twilio.
+        greeting = settings.recording_notice + greeting
+        recording_callback = (
+            settings.public_base_url.rstrip("/") + settings.recording_status_path
+        )
     xml = twiml.build_twiml(
         wss_url=_ws_url(),
-        welcome_greeting=settings.welcome_greeting,
+        welcome_greeting=greeting,
         language=settings.language,
         tts_provider=settings.tts_provider,
         voice=settings.voice,
@@ -62,6 +73,7 @@ def _twiml_response(parameters: Dict[str, str] | None = None) -> PlainTextRespon
         speech_model=settings.speech_model,
         speech_timeout_ms=settings.speech_timeout_ms,
         parameters=parameters or {},
+        recording_status_callback=recording_callback,
     )
     return PlainTextResponse(xml, media_type="application/xml")
 
@@ -104,7 +116,9 @@ async def get_stats() -> Dict[str, Any]:
     return {"stats": stats.as_dict(), "privacy": LEDGER.as_dict(),
             "knowledge": {"statutes": 7, "articles": len(agent.index.articles),
                           "source": "국가법령정보센터 원문 (kofiu_legal_db.json)"},
-            "llm_enabled": agent.llm.available}
+            "llm_enabled": agent.llm.available,
+            "test_recording": {"enabled": settings.test_recording_enabled,
+                               "events": RECORDING_EVENTS[-5:]}}
 
 
 @app.api_route("/twiml", methods=["GET", "POST"])
@@ -115,6 +129,34 @@ async def twiml_endpoint(request: Request):
         raise HTTPException(status_code=403, detail="invalid signature")
     return _twiml_response({"tenant": params.get("tenant", "default"),
                             "channel": params.get("channel", "pstn")})
+
+
+@app.api_route("/recording-status", methods=["GET", "POST"], include_in_schema=False)
+async def recording_status(request: Request):
+    """Recording status callback for the temporary test recording.
+
+    Keeps *metadata only* — recording SID, status, length, channel count — so a
+    test call can be confirmed from ``/stats`` without opening the Console.  No
+    audio and no caller speech passes through here.
+    """
+    params = await _form(request)
+    if not _signature_ok(request, params):
+        log.warning("rejected unsigned /recording-status request")
+        raise HTTPException(status_code=403, detail="invalid signature")
+    event = {
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "call_sid": params.get("CallSid", ""),
+        "recording_sid": params.get("RecordingSid", ""),
+        "status": params.get("RecordingStatus", ""),
+        "duration_s": params.get("RecordingDuration", ""),
+        "channels": params.get("RecordingChannels", ""),
+        "track": params.get("RecordingTrack", ""),
+    }
+    RECORDING_EVENTS.append(event)
+    del RECORDING_EVENTS[:-20]
+    log.info("recording %s %s (%ss, %s ch)", event["recording_sid"],
+             event["status"], event["duration_s"] or "-", event["channels"] or "-")
+    return PlainTextResponse("", status_code=204)
 
 
 @app.post("/api/call")
