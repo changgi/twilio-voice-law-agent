@@ -47,6 +47,16 @@ def test_hesitation_after_a_reportable_case_declares_a_hold(agent):
     assert turn.close is False          # the line stays open for the handoff
 
 
+def test_the_hold_also_fires_when_the_case_and_the_doubt_arrive_together(agent):
+    state = CallState(call_sid="CA-hold0")
+    turn = _run(agent.respond(
+        state, "어제 고객이 코인 천이백만 원을 현금화해서 해외 계좌로 보냈는데, 잘 모르겠어요. 그냥 진행해도 되나요?"))
+    assert turn.intent == "hold"
+    assert "진행하지 마세요" in " ".join(turn.segments)
+    # the case is still on the table for the officer
+    assert any(v.code == "STR" for v in state.verdicts)
+
+
 def test_the_hold_leads_into_the_supervisor_handoff(agent):
     state = _case(agent)
     _run(agent.respond(state, "확신이 안 서네요."))

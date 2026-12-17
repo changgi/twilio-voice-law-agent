@@ -325,7 +325,7 @@ class ComplianceAgent:
         if self._is(text, _CITATION_Q):
             return self._citation_answer(state)
 
-        facts, verdicts = rules.evaluate_text(text)
+        facts, turn_verdicts = rules.evaluate_text(text)
         extra = rules.extra_verdicts(text)
         # A question about the rule's own threshold answers the thresholds and
         # leaves the case amount alone.  That has to hold for the finished
@@ -338,6 +338,16 @@ class ComplianceAgent:
             any(a not in state.facts.amounts for a in facts.amounts)
             or facts.count is not None or facts.cash or facts.channels
             or facts.split_hint or facts.suspicion or facts.new_account)
+        # "잘 모르겠어요. 그냥 진행해도 되나요?" often arrives in the same breath
+        # as the transaction, so the verdicts on the table and the ones this turn
+        # just produced both count.
+        reportable = [v for v in list(state.verdicts) + list(turn_verdicts) if v.level == "report"]
+        if self._is(text, _HOLD) and reportable:
+            if not state.verdicts:
+                state.verdicts = turn_verdicts
+                state.citations = list(dict.fromkeys(c for v in turn_verdicts for c in v.citations))
+            return self._hold_turn(state)
+
         if rules.is_bare_threshold_fragment(text):
             # The only figure is a statutory threshold: explain the thresholds
             # and add nothing to the case (not even as a restatement).
@@ -350,9 +360,6 @@ class ComplianceAgent:
                          or facts.suspicion or facts.new_account or continuation)
         if case_like:
             return await self._case_turn(state, text, extra)
-
-        if self._is(text, _HOLD) and any(v.level == "report" for v in state.verdicts):
-            return self._hold_turn(state)
 
         if self._is(text, _PRIVACY):
             return self._privacy_answer(state)
