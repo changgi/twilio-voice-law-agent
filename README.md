@@ -8,6 +8,7 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 
 **지금 바로 시험해 볼 수 있습니다** — 전화 **+1 650 252 2401** (미국 로컬 번호, 24시간)
 또는 브라우저에서 https://twilio-voice-law-agent.onrender.com/simulator (번호·로그인 없이 같은 에이전트와 대화)
+데모 영상: `demo-call-4/call4_desk_demo.mp4` (실제 PSTN 3통 발췌 · 2분 26초 · 같은 통화의 판정 화면)
 통화 중 판정이 어떻게 나오는지 보고 싶다면 https://twilio-voice-law-agent.onrender.com/desk (실시간 판정 데스크 — 걸려온 통화의 발화·판정·조문·마스킹 카운터가 그 자리에서 흐릅니다)
 
 | | |
@@ -18,7 +19,7 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 | 사용 API | Twilio ConversationRelay (WebSocket), TwiML `<Connect><ConversationRelay>` |
 | 언어 | 한국어 우선, 영어 통화 자동 전환 |
 | 지식 근거 | 7개 법령 · 45개 조문 (국가법령정보센터 원문) |
-| 테스트 | `pytest` **213 항목 전부 통과** |
+| 테스트 | `pytest` **214 항목 전부 통과** |
 
 ---
 
@@ -162,7 +163,7 @@ app/
   outbound.py      아웃바운드 발신(심사자 트리거)
   static/          index.html · simulator.html
 data/kofiu_legal_db.json
-tests/             213 항목
+tests/             214 항목
 scripts/           demo_call.py · screenshot_simulator.py · make_architecture.py
 docs/              architecture.png · simulator.png
 ```
