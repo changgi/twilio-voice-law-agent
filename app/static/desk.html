@@ -72,6 +72,9 @@
   .fact{background:#0b1220;border:1px solid var(--line);border-radius:9px;padding:8px 11px}
   .fact .k{font-size:10.5px;letter-spacing:.7px;color:var(--dim);text-transform:uppercase}
   .fact .v2{font-size:14.5px;margin-top:3px;font-variant-numeric:tabular-nums}
+  .hold{border:1px solid #6b4a1f;background:linear-gradient(90deg,#241a10,#1a1512);border-radius:11px;padding:10px 13px}
+  .hold .holdtag{font-size:12px;letter-spacing:.8px;color:#f6c177;font-weight:600}
+  .hold .holdtext{font-size:12.5px;color:#c9b391;margin-top:4px;line-height:1.45}
   .cites{display:flex;flex-wrap:wrap;gap:7px}
   .cite{font-size:12px;padding:4px 9px;border-radius:7px;background:#0d241f;border:1px solid #1d4a3f;color:#9fe6cf}
   /* privacy footer */
@@ -118,6 +121,10 @@
         <div class="intent" id="intentRow">
           <span class="pill" id="intent">intent —</span>
           <span id="latency"></span>
+        </div>
+        <div class="hold" id="hold" style="display:none">
+          <div class="holdtag">판단 보류 · 사람에게 인계</div>
+          <div class="holdtext">AI는 거래를 멈추고 근거만 정리합니다. 최종 판단과 설득은 준법감시 담당자가 합니다.</div>
         </div>
         <div class="verdicts" id="verdicts">
           <div class="empty">아직 판정이 없습니다. 발신자가 거래 내용을 말하면 이 자리에 보고 의무가 나옵니다.</div>
@@ -193,6 +200,7 @@ const LVL = {report:'보고 의무', review:'검토 필요', guidance:'안내'};
 
 function renderVerdict(e){
   intentEl.textContent = 'intent · ' + (e.intent || '—');
+  document.getElementById('hold').style.display = (e.intent === 'hold') ? 'block' : 'none';
   latencyEl.textContent = e.answer_ms != null ? `판정 ${e.answer_ms} ms` : '';
   const vs = e.verdicts || [];
   verdictsEl.innerHTML = vs.length ? vs.map(v => {

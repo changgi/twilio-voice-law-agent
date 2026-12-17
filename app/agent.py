@@ -208,6 +208,13 @@ _IDENTITY = ("누구", "누구세요", "뭐 하는", "소개", "정체", "who ar
 _CITATION_Q = ("근거", "조문", "법 조항", "어느 법", "몇 조", "citation", "article", "which law")
 _END = ("끊을", "끊어", "끊겠", "끊고", "끊자", "그만", "종료", "수고", "감사합니다", "이만",
         "안녕히", "bye", "hang up", "goodbye")
+# "의도적 마찰": the caller is about to move the money and is looking for
+# permission.  The agent's job at that moment is to stop, not to persuade — the
+# final judgement belongs to a person (see _hold_turn).
+_HOLD = ("그냥 진행", "그냥 보내", "그냥 하", "그냥 처리", "그대로 진행", "그대로 보내",
+         "그래도 되", "그래도 괜찮", "이대로 해도", "이대로 되", "보내도 되", "진행해도 되",
+         "모르겠", "어떡하", "어떻게 할", "어떻게 해야 할지", "판단이 안", "확신이",
+         "should i just", "is it ok to proceed", "not sure")
 _PRIVACY = ("남나요", "남나", "남는", "남습니까", "남기나", "저장되", "저장하", "저장돼",
             "녹음", "녹취", "기록되", "기록에 남", "privacy", "stored", "store", "recording",
             "recorded", "keep my")
@@ -344,6 +351,9 @@ class ComplianceAgent:
         if case_like:
             return await self._case_turn(state, text, extra)
 
+        if self._is(text, _HOLD) and any(v.level == "report" for v in state.verdicts):
+            return self._hold_turn(state)
+
         if self._is(text, _PRIVACY):
             return self._privacy_answer(state)
 
@@ -414,6 +424,27 @@ class ComplianceAgent:
             return self._answer_from_hit(state, hit)
         return Turn(["아직 어떤 거래를 말씀하시는지 확인하지 못했습니다.",
                      "의심스러운 거래 내용을 먼저 말씀해 주시겠어요?"], intent="citation")
+
+    def _hold_turn(self, state: CallState) -> Turn:
+        """의도적 마찰 — the agent stops the transaction and hands the call up.
+
+        A reporting duty is not something to talk a caller through when they are
+        already unsure.  The agent declares the hold, says plainly that the
+        judgement is not its own to make, and offers the compliance officer;
+        the human does the persuading, the agent only keeps the evidence.
+        """
+        if state.language.startswith("en"):
+            return Turn([
+                "Please stop for a moment — do not move that money yet.",
+                "This is a reporting-review case and I will not decide it for you; the transaction should be held as it is.",
+                "I keep to the facts and the article; the final judgement and the customer conversation belong to the compliance officer. Press 2 and I will connect you now.",
+            ], intent="hold")
+        labels = ", ".join(v.label for v in state.verdicts if v.level == "report") or "보고 검토 대상"
+        return Turn([
+            "잠깐만요. 그 거래는 지금 그대로 진행하지 마세요.",
+            f"이 건은 {labels}이라, 처리하기 전에 한 번 멈추고 확인해야 합니다. 저는 거래를 보류해 두는 쪽으로 안내드립니다.",
+            "저는 근거와 쟁점까지만 정리하고, 최종 판단과 고객 응대는 준법감시 담당자에게 넘깁니다. 지금 연결해 드릴까요? 2번을 누르시면 바로 이어 드립니다.",
+        ], intent="hold")
 
     def _privacy_answer(self, state: CallState) -> Turn:
         """"Does this get kept?"" — answered from what the app actually does, never guessed."""

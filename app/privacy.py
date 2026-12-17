@@ -30,6 +30,9 @@ _PHONE_MOBILE = re.compile(r"(?<!\d)(01[016789])\s?[- ]?\s?(\d{3,4})\s?[- ]?\s?(
 _PHONE_LAND = re.compile(r"(?<!\d)(0(?:2|[3-6][1-5]))\s?[- ]\s?(\d{3,4})\s?[- ]\s?(\d{4})(?!\d)")
 _ACCOUNT_DASHED = re.compile(r"(?<!\d)(\d{2,6})\s?-\s?(\d{2,6})\s?-\s?(\d{2,8})(?:-(\d{1,6}))?(?!\d)")
 _ACCOUNT_PLAIN = re.compile(r"(?<![\d-])(\d{11,16})(?![\d-])")
+# A mobile number the recognizer returned without separators ("01012345678"),
+# including the spoken-digit rewrite above.
+_PHONE_BARE = re.compile(r"(?<!\d)(01[016789]\d{7,8})(?!\d)")
 _EMAIL = re.compile(r"([A-Za-z0-9._%+\-]+)@([A-Za-z0-9.\-]+\.[A-Za-z]{2,})")
 _NAME_HONORIFIC = re.compile(r"([가-힣]{2,4})\s*(?:씨|님|고객님|사장님|대표님)")
 _NAME_CALLED = re.compile(r"(?:성함이|이름이)\s*([가-힣]{2,4})(?:이|가|라고|입니다)")
@@ -101,12 +104,62 @@ class Masked:
         return f"{joined}는 자동으로 가렸습니다. 원문은 저장하지 않습니다."
 
 
+# A caller reading a phone or account number aloud arrives from the recognizer
+# spelled in Hangul syllables -- "공일공 일이삼사 오육칠팔", or as single digits
+# with spaces -- and no digit pattern matches that.  On the fifth live call the
+# service heard exactly that and counted zero masked items.  Six or more spoken
+# digit tokens in a row become digits, then the ordinary patterns mask them.
+_KO_DIGIT = {"공": "0", "영": "0", "빵": "0", "일": "1", "이": "2", "삼": "3", "사": "4",
+             "오": "5", "육": "6", "칠": "7", "팔": "8", "구": "9"}
+_SEPARATORS = " ,.-"
+
+
+def _spoken_digits_to_ascii(text: str) -> str:
+    """Rewrite a run of 6+ spoken digits (Korean syllables) as ASCII digits.
+
+    "공일공일이삼사오육칠팔이고" is one number plus the copula "이고": the final 이
+    starts the next word, so it is left where it is.  Six or more digits in a row
+    is never an ordinary word, which is what keeps this from touching prose.
+    """
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] not in _KO_DIGIT:
+            out.append(text[i])
+            i += 1
+            continue
+        digits: list[str] = []
+        j = i
+        while j < n:
+            ch = text[j]
+            if ch in _KO_DIGIT:
+                digits.append(_KO_DIGIT[ch])
+                j += 1
+            elif ch in _SEPARATORS and j + 1 < n and text[j + 1] in _KO_DIGIT:
+                j += 1
+            else:
+                break
+        if len(digits) >= 2 and j < n and re.match(r"[가-힣]", text[j]) and text[j - 1] == "이":
+            # "...팔이고" -> the 이 belongs to the copula, not to the number
+            digits.pop()
+            j -= 1
+        if len(digits) >= 6:
+            out.append("".join(digits))
+        else:
+            out.append(text[i:j])
+        i = j
+    joined = "".join(out)
+    # "1 1 0 1 2 3 4 5 6 7 8 9": single digits separated by spaces
+    return re.sub(r"(?<![\d])(?:\d[\s,.-]){5,}\d(?![\d])",
+                  lambda m: re.sub(r"[\s,.-]", "", m.group(0)), joined)
+
+
 def mask(text: str) -> Masked:
     """Replace personal data with a shape-preserving mask."""
     if not text:
         return Masked("")
     findings: List[Finding] = []
-    out = text
+    out = _spoken_digits_to_ascii(text)
 
     def apply(pattern: re.Pattern, kind: str,
               shape_fn: Callable[[re.Match], str],
@@ -125,6 +178,7 @@ def mask(text: str) -> Masked:
     apply(_RRN, "rrn", lambda m: _mask_digits(m.group(0)))
     apply(_BIZ_NO, "biz_no", lambda m: _mask_digits(m.group(0)))
     apply(_CARD, "card", lambda m: _mask_digits(m.group(0)))
+    apply(_PHONE_BARE, "phone", lambda m: _mask_digits(m.group(0)))
     apply(_PHONE_MOBILE, "phone", lambda m: _mask_digits(m.group(0)))
     apply(_PHONE_LAND, "phone", lambda m: _mask_digits(m.group(0)))
     apply(_ACCOUNT_DASHED, "account", lambda m: _mask_digits(m.group(0)))

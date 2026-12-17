@@ -8,6 +8,7 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 
 **지금 바로 시험해 볼 수 있습니다** — 전화 **+1 650 252 2401** (미국 로컬 번호, 24시간)
 또는 브라우저에서 https://twilio-voice-law-agent.onrender.com/simulator (번호·로그인 없이 같은 에이전트와 대화)
+통화 중 판정이 어떻게 나오는지 보고 싶다면 https://twilio-voice-law-agent.onrender.com/desk (실시간 판정 데스크 — 걸려온 통화의 발화·판정·조문·마스킹 카운터가 그 자리에서 흐릅니다)
 
 | | |
 |---|---|
@@ -17,7 +18,7 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 | 사용 API | Twilio ConversationRelay (WebSocket), TwiML `<Connect><ConversationRelay>` |
 | 언어 | 한국어 우선, 영어 통화 자동 전환 |
 | 지식 근거 | 7개 법령 · 45개 조문 (국가법령정보센터 원문) |
-| 테스트 | `pytest` **178 항목 전부 통과** |
+| 테스트 | `pytest` **213 항목 전부 통과** |
 
 ---
 
@@ -36,6 +37,10 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 4. **모르면 모른다고 합니다** — 지식베이스에 없거나 유사도가 임계 미달이면 **기권**합니다. 조문을 지어내지 않습니다.
 5. **개인정보를 가립니다** — 주민번호·계좌·카드·전화·이메일·이름·주소를 마스킹하고, 원문은 저장하지 않습니다.
 6. **요약과 연결을 제공합니다** — DTMF 1번 요약, 2번 실무자 연결, 3번 종료.
+7. **망설이면 멈춥니다(의도적 마찰)** — "그냥 진행해도 되나요?"처럼 발신자가 확신 없이 밀어붙이면
+   거래를 그대로 처리하지 말라고 먼저 말하고, **AI는 근거만 정리한 뒤 최종 판단·고객 응대는 준법감시
+   담당자에게 넘깁니다.** AI가 설득하는 것이 아니라 첫 번째 방어선에서 멈추는 역할이고, 사람이 마지막
+   방어선입니다(카카오뱅크 AI-Safety 콜봇 사례: 도입 한 달 10만 건 예방 안내, 이체취소율 +54%).
 
 ### 통화 예시 (실제 렌더링 결과)
 
@@ -157,7 +162,7 @@ app/
   outbound.py      아웃바운드 발신(심사자 트리거)
   static/          index.html · simulator.html
 data/kofiu_legal_db.json
-tests/             178 항목
+tests/             213 항목
 scripts/           demo_call.py · screenshot_simulator.py · make_architecture.py
 docs/              architecture.png · simulator.png
 ```

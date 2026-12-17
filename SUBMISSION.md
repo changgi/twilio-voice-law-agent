@@ -50,7 +50,14 @@ runs an AML/CFT first-pass review:
 5. **Masks personal data before anything else sees it.** RRN, account, card, phone,
    email, name and address are masked in memory on arrival; only the masked sentence
    reaches the rule engine. A second guard checks everything the agent is about to say.
-6. **Hands over gracefully.** DTMF 1 replays a structured summary, 2 transfers to a human
+6. **Stops instead of persuading — intentional friction.** When the caller is unsure and
+   about to push the transaction through ("can I just proceed?"), the agent says plainly
+   not to move the money yet, holds the case, and hands the final judgement and the
+   customer conversation to the compliance officer. The AI is the first line (stop); the
+   human is the last (persuade). This follows the KakaoBank AI-Safety call-bot result in
+   Korea (about 100,000 preventive notices in the first month, payment-cancellation rate
+   up 54%).
+7. **Hands over gracefully.** DTMF 1 replays a structured summary, 2 transfers to a human
    (`end` with `handoffData`), 3 ends the call. Silence is handled with the agent's own
    timer, because ConversationRelay sends no prompt when nobody speaks.
 
@@ -95,7 +102,7 @@ answer instead of a wall of Korean.
 
 ### Accomplishments
 
-* 178 automated tests: protocol validation, TwiML escaping, signature check, PII masking
+* 213 automated tests: protocol validation, TwiML escaping, signature check, PII masking
   matrix, amount parsing, every rule, off-topic abstention, LLM citation guard, and two
   end-to-end conversations over a real WebSocket (including reconnect and handoff),
   plus the two live-call regressions — a threshold question must not be summed into the
@@ -127,7 +134,7 @@ allowed to use.
 > 되물어 채운 뒤 고액현금거래(CTR)·의심거래보고(STR)·고객확인(CDD/EDD) 해당 여부를 결정론
 > 규칙으로 계산하고, 근거 조문(특정금융정보법 제4조의2 등)을 그대로 인용합니다. 지식베이스에
 > 없는 질문은 지어내지 않고 기권하며, 통화 중 나온 계좌·주민번호·전화번호는 즉시 마스킹되고
-> 원문은 저장되지 않습니다. 178개 자동 테스트·브라우저 시뮬레이터 포함.
+> 원문은 저장되지 않습니다. 213개 자동 테스트·브라우저 시뮬레이터·실시간 판정 데스크 포함.
 
 ---
 
