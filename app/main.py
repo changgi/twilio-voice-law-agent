@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,7 +44,26 @@ store = SessionStore()
 live = LiveBus()
 LEDGER = privacy.PrivacyLedger()
 RECORDING_EVENTS: List[Dict[str, str]] = []
+# A test recording can be opened for a short window through a guarded endpoint
+# instead of the deployment's environment (Render's env value field is read-only
+# in the web console).  The window expires on its own, so the service's default
+# stays "records nothing".
+RECORDING_WINDOW: Dict[str, float] = {"until": 0.0}
 STATIC = Path(__file__).resolve().parent / "static"
+
+
+def recording_on() -> bool:
+    """True when a test recording was asked for (env flag or an open window)."""
+    return settings.test_recording_enabled or time.time() < RECORDING_WINDOW["until"]
+
+
+def operator_secret() -> str:
+    """The secret the operator uses for privileged endpoints.
+
+    ``TRIGGER_PASSWORD`` when the deployment sets one; otherwise the Twilio auth
+    token the service already holds (it is mounted as a secret file).
+    """
+    return settings.trigger_password or settings.twilio_auth_token
 
 
 def _ws_url() -> str:
@@ -58,7 +78,7 @@ def _ws_url() -> str:
 def _twiml_response(parameters: Dict[str, str] | None = None) -> PlainTextResponse:
     greeting = settings.welcome_greeting
     recording_callback = None
-    if settings.test_recording_enabled:
+    if recording_on():
         # Announce it inside the recording, and ask Twilio to report the
         # recording's status to us.  Metadata only; the audio stays at Twilio.
         greeting = settings.recording_notice + greeting
@@ -160,7 +180,11 @@ async def get_stats() -> Dict[str, Any]:
             "knowledge": {"statutes": 7, "articles": len(agent.index.articles),
                           "source": "국가법령정보센터 원문 (kofiu_legal_db.json)"},
             "llm_enabled": agent.llm.available,
-            "test_recording": {"enabled": settings.test_recording_enabled,
+            "test_recording": {"enabled": recording_on(),
+                               "env_flag": settings.test_recording_enabled,
+                               "window_until": (datetime.fromtimestamp(RECORDING_WINDOW["until"], timezone.utc)
+                                                .isoformat(timespec="seconds")
+                                                if time.time() < RECORDING_WINDOW["until"] else None),
                                "events": RECORDING_EVENTS[-5:]}}
 
 
@@ -200,6 +224,50 @@ async def recording_status(request: Request):
     log.info("recording %s %s (%ss, %s ch)", event["recording_sid"],
              event["status"], event["duration_s"] or "-", event["channels"] or "-")
     return PlainTextResponse("", status_code=204)
+
+
+@app.post("/api/recording")
+async def open_recording_window(request: Request,
+                                x_trigger_password: str | None = Header(default=None),
+                                x_admin_token: str | None = Header(default=None)):
+    """Open a short test-recording window (demo packages only).
+
+    The switch is deliberately awkward and self-closing: it needs the operator
+    secret, it expires after ``minutes`` (default 20, max 120), and the service
+    goes back to "records nothing" without anyone remembering to turn it off.
+    Nothing about the caller is stored by this endpoint.
+    """
+    secret = operator_secret()
+    presented = x_trigger_password or x_admin_token or ""
+    if not secret:
+        raise HTTPException(status_code=503, detail="no operator secret configured")
+    if not presented or not secrets.compare_digest(presented, secret):
+        raise HTTPException(status_code=401, detail="bad operator secret")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    minutes = float(body.get("minutes", 20))
+    minutes = max(1.0, min(120.0, minutes))
+    RECORDING_WINDOW["until"] = time.time() + minutes * 60
+    log.info("test recording window opened for %.0f min", minutes)
+    return {"ok": True, "recording": recording_on(),
+            "window_until": datetime.fromtimestamp(RECORDING_WINDOW["until"], timezone.utc)
+            .isoformat(timespec="seconds")}
+
+
+@app.delete("/api/recording")
+async def close_recording_window(x_trigger_password: str | None = Header(default=None),
+                                 x_admin_token: str | None = Header(default=None)):
+    """Close the window now; the next call is not recorded."""
+    secret = operator_secret()
+    presented = x_trigger_password or x_admin_token or ""
+    if not secret:
+        raise HTTPException(status_code=503, detail="no operator secret configured")
+    if not presented or not secrets.compare_digest(presented, secret):
+        raise HTTPException(status_code=401, detail="bad operator secret")
+    RECORDING_WINDOW["until"] = 0.0
+    return {"ok": True, "recording": recording_on()}
 
 
 @app.post("/api/call")
