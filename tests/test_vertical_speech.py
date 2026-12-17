@@ -61,6 +61,34 @@ def test_the_last_word_of_an_answer_never_ends_on_a_pause_tag():
     out = speech.verticalize("거래일부터 30일 이내에 CTR로 보고하세요.")
     assert not out.rstrip().endswith("/>")
     assert out.endswith(".")
+    # A segment that arrives with trailing space must not get a pause after its
+    # last full stop either — that tag would open the next frame on silence.
+    spaced = speech.verticalize("금액이 얼마였는지 말씀해 주세요. ")
+    assert spaced == "금액이 얼마였는지 말씀해 주세요. "
+
+
+def test_pause_tags_do_not_count_towards_the_frame_limit():
+    """A 110-character answer is one frame, not three frames opening on silence.
+
+    The tags add ~23 characters each; counting them split the sentence list and
+    every following frame began with a ``<break/>`` on the live line.
+    """
+    from app.session import _chunks
+
+    first = "가상자산을 현금화해 해외로 빼내는 구조는 자금 출처와 수취인 확인이 어려워 전형적인 의심 유형으로 봅니다. "
+    second = "금액 기준 없이 합당한 근거가 있으면 지체 없이 보고합니다. "
+    third = "근거는 특정금융정보법 제4조, 불법재산으로 의심되는 거래의 보고 조항입니다."
+    tagged = speech.verticalize(first + second + third)
+    assert speech.spoken_chars(tagged) <= 180
+    chunks = _chunks(tagged)
+    assert len(chunks) == 1, chunks
+    assert not chunks[0].startswith("<break")
+
+
+def test_a_frame_never_opens_on_a_pause():
+    from app.session import _chunks
+
+    assert _chunks('<break time="240ms"/> 금액 기준 없이 보고합니다.') == ["금액 기준 없이 보고합니다."]
 
 
 def test_verticalize_is_idempotent():

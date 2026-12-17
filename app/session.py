@@ -355,23 +355,27 @@ def _chunks(segment: str) -> List[str]:
     ``interruptible``.  Whole sentences keep the prosody and make the answer
     sound like one person speaking, while the first frame is still short enough
     to start the audio quickly.
+
+    The limit counts *spoken* characters.  A pause tag is about 23 characters
+    that the caller never hears, and counting them split a 110-character answer
+    into three frames that each opened on a ``<break/>``.
     """
-    text = segment.strip()
+    text = speech.strip_leading_breaks(segment.strip())
     if not text:
         return []
-    if len(text) <= 180:
+    if speech.spoken_chars(text) <= 180:
         return [text]
     parts: List[str] = []
     for sentence in re.split(r"(?<=[.!?])\s+", text):
-        sentence = sentence.strip()
+        sentence = speech.strip_leading_breaks(sentence.strip())
         if not sentence:
             continue
-        if len(sentence) <= 180:
+        if speech.spoken_chars(sentence) <= 180:
             parts.append(sentence)
             continue
         buf = ""
         for piece in re.split(r"(?<=,)\s*", sentence):
-            if len(buf) + len(piece) > 180 and buf:
+            if speech.spoken_chars(buf) + speech.spoken_chars(piece) > 180 and buf:
                 parts.append(buf.strip())
                 buf = piece
             else:

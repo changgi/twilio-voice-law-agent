@@ -203,7 +203,9 @@ def _breath_points(text: str) -> list:
         if prev.isdigit() and nxt.isdigit():
             continue          # 1,025 / 27,000,000: a thousands mark, not a stop
         if nxt not in (" ", "\t", "\n"):
-            continue          # 제4조의2 / 3.5 / the closing stop: punctuation inside a word or the end
+            continue          # 제4조의2 / 3.5: punctuation inside a word
+        if not text[i + 1:].strip():
+            continue          # nothing after it but spaces: the frame already ends here
         marks.append(i)
     return marks
 
@@ -237,6 +239,11 @@ def verticalize(text: str, *, ssml: bool = True,
 def strip_breaks(text: str) -> str:
     """The same sentence without the pause tags — for screens and the browser."""
     return re.sub(r"[ \t]{2,}", " ", _BREAK_TAG.sub("", text or "")).strip()
+
+
+def strip_leading_breaks(text: str) -> str:
+    """A frame that starts on a pause would open with silence; drop that tag."""
+    return re.sub(r"^(\s*<break\b[^>]*>\s*)+", "", text or "")
 
 
 def spoken_chars(text: str) -> int:
