@@ -188,6 +188,9 @@ class CallState:
     summary_requested: bool = False
     asked: List[str] = field(default_factory=list)
     history_masked: List[str] = field(default_factory=list)
+    # True while a test recording is on the line (demo packages only); the
+    # privacy answer must match what the greeting announced.
+    recording: bool = False
 
     def remember(self, masked_text: str) -> None:
         if masked_text:
@@ -203,7 +206,8 @@ _HUMAN = ("상담원", "실무자", "사람 연결", "사람과", "담당자 연
 _SUMMARY = ("요약", "정리해", "정리해줘", "문자로", "남겨", "기록으로", "summary", "recap")
 _IDENTITY = ("누구", "누구세요", "뭐 하는", "소개", "정체", "who are you", "what do you do")
 _CITATION_Q = ("근거", "조문", "법 조항", "어느 법", "몇 조", "citation", "article", "which law")
-_END = ("끊을", "끊어", "그만", "종료", "수고", "감사합니다", "이만", "bye", "hang up", "goodbye")
+_END = ("끊을", "끊어", "끊겠", "끊고", "끊자", "그만", "종료", "수고", "감사합니다", "이만",
+        "안녕히", "bye", "hang up", "goodbye")
 _PRIVACY = ("남나요", "남나", "남는", "남습니까", "남기나", "저장되", "저장하", "저장돼",
             "녹음", "녹취", "기록되", "기록에 남", "privacy", "stored", "store", "recording",
             "recorded", "keep my")
@@ -327,6 +331,10 @@ class ComplianceAgent:
             any(a not in state.facts.amounts for a in facts.amounts)
             or facts.count is not None or facts.cash or facts.channels
             or facts.split_hint or facts.suspicion or facts.new_account)
+        if rules.is_bare_threshold_fragment(text):
+            # The only figure is a statutory threshold: explain the thresholds
+            # and add nothing to the case (not even as a restatement).
+            return self._reference_answer(state, rules.Facts())
         if rules.is_reference_question(text) and not new_information:
             return self._reference_answer(state, facts)
         continuation = bool(state.facts.amounts) and (
@@ -409,9 +417,13 @@ class ComplianceAgent:
 
     def _privacy_answer(self, state: CallState) -> Turn:
         """"Does this get kept?"" — answered from what the app actually does, never guessed."""
-        # While the temporary test recording is on, the line itself IS being
-        # recorded, so the answer has to say so instead of the product line.
-        if self.settings.test_recording_enabled:
+        # While the test recording is on, the line itself IS being recorded, so
+        # the answer has to say so instead of the product line.  state.recording
+        # is set by the session from the same switch that wrote the TwiML — the
+        # fourth live call heard the greeting announce a recording and this
+        # answer deny one, because the greeting read the window and this read the
+        # deployment flag.
+        if state.recording:
             if state.language.startswith("en"):
                 return Turn([
                     "This test call is being recorded for our demo video.",

@@ -25,7 +25,7 @@ from typing import Any, Dict, List
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
-from . import privacy, protocol, twiml
+from . import privacy, protocol, recording, twiml
 from .agent import ComplianceAgent
 from .config import profile, settings
 from .live import LiveBus
@@ -44,17 +44,16 @@ store = SessionStore()
 live = LiveBus()
 LEDGER = privacy.PrivacyLedger()
 RECORDING_EVENTS: List[Dict[str, str]] = []
-# A test recording can be opened for a short window through a guarded endpoint
-# instead of the deployment's environment (Render's env value field is read-only
-# in the web console).  The window expires on its own, so the service's default
-# stays "records nothing".
-RECORDING_WINDOW: Dict[str, float] = {"until": 0.0}
 STATIC = Path(__file__).resolve().parent / "static"
+
+# The window itself lives in app/recording.py so the agent's spoken privacy
+# answer reads exactly the switch that put <Start><Recording> in the TwiML.
+RECORDING_WINDOW = recording._WINDOW
 
 
 def recording_on() -> bool:
     """True when a test recording was asked for (env flag or an open window)."""
-    return settings.test_recording_enabled or time.time() < RECORDING_WINDOW["until"]
+    return recording.active(settings.test_recording_enabled)
 
 
 def operator_secret() -> str:
@@ -182,9 +181,9 @@ async def get_stats() -> Dict[str, Any]:
             "llm_enabled": agent.llm.available,
             "test_recording": {"enabled": recording_on(),
                                "env_flag": settings.test_recording_enabled,
-                               "window_until": (datetime.fromtimestamp(RECORDING_WINDOW["until"], timezone.utc)
+                               "window_until": (datetime.fromtimestamp(recording.window_until(), timezone.utc)
                                                 .isoformat(timespec="seconds")
-                                                if time.time() < RECORDING_WINDOW["until"] else None),
+                                                if recording.window_until() else None),
                                "events": RECORDING_EVENTS[-5:]}}
 
 
@@ -247,12 +246,11 @@ async def open_recording_window(request: Request,
         body = await request.json()
     except Exception:
         body = {}
-    minutes = float(body.get("minutes", 20))
-    minutes = max(1.0, min(120.0, minutes))
-    RECORDING_WINDOW["until"] = time.time() + minutes * 60
+    minutes = float(body.get("minutes", recording.DEFAULT_MINUTES))
+    until = recording.open_window(minutes)
     log.info("test recording window opened for %.0f min", minutes)
     return {"ok": True, "recording": recording_on(),
-            "window_until": datetime.fromtimestamp(RECORDING_WINDOW["until"], timezone.utc)
+            "window_until": datetime.fromtimestamp(until, timezone.utc)
             .isoformat(timespec="seconds")}
 
 
@@ -266,7 +264,7 @@ async def close_recording_window(x_trigger_password: str | None = Header(default
         raise HTTPException(status_code=503, detail="no operator secret configured")
     if not presented or not secrets.compare_digest(presented, secret):
         raise HTTPException(status_code=401, detail="bad operator secret")
-    RECORDING_WINDOW["until"] = 0.0
+    recording.close_window()
     return {"ok": True, "recording": recording_on()}
 
 

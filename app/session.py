@@ -20,7 +20,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from . import privacy, protocol, speech
+from . import privacy, protocol, recording, speech
 from .agent import CallState, ComplianceAgent, Turn
 from .config import Settings
 
@@ -73,6 +73,7 @@ class CallSession:
         self._silence: Optional[asyncio.Task] = None
         self._stop_speaking = asyncio.Event()
         self._last_spoken: List[str] = []
+        self._silence_prompts = 0
         self.custom_parameters: Dict[str, str] = {}
         self.started_at = time.time()
         self.on_turn: Optional[Callable[[Turn], Awaitable[None]]] = None
@@ -103,8 +104,12 @@ class CallSession:
             # several institutions; it is never spoken back.
             self.state.history_masked.append(f"[tenant:{tenant}]")
         self.stats.calls += 1
+        # Put the recording state on the call itself, so the TwiML that announced
+        # a recording and the answer to "이거 남나요?" can never disagree.
+        self.state.recording = recording.active(self.settings.test_recording_enabled)
         await self._emit("call_started", tenant=tenant or "default",
-                         channel=self.custom_parameters.get("channel", "pstn"))
+                         channel=self.custom_parameters.get("channel", "pstn"),
+                         recording=self.state.recording)
 
     async def handle(self, msg: Dict[str, object]) -> None:
         kind = msg.get("type")
@@ -310,6 +315,18 @@ class CallSession:
         except asyncio.CancelledError:
             return
         if self.closed:
+            return
+        # Two "are you still there?" prompts, then a goodbye: the fourth live
+        # call kept prompting every eight seconds for a minute after the caller
+        # had gone quiet, which sounds broken and wastes the line.
+        self._silence_prompts += 1
+        if self._silence_prompts > 2:
+            turn = self.agent._goodbye(self.state)
+            await self._speak(turn, time.perf_counter())
+            await self._wait_for_playback(self._last_spoken)
+            await self._emit("ended", reason="silence")
+            await self.send(protocol.end())
+            self.closed = True
             return
         prompt = "계속 계시나요? 거래 금액이나 방법을 말씀해 주시면 바로 판단해 드리겠습니다."
         if self.state.language.startswith("en"):

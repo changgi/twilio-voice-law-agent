@@ -260,6 +260,34 @@ def ends_with_threshold_word(text: str) -> bool:
     return bool(_THRESHOLD_TAIL.search(re.sub(r"\s+", "", text.lower())))
 
 
+# Figures the rules themselves are written around.  Quoted alone in a cut-off
+# utterance ("그럼 천만 원 기") they are the rule's threshold, not a payment — the
+# fourth live call heard that fragment and answered "이천이백만 원" because the
+# recognizer cut the word "기준" after its first syllable.
+_STATUTORY_THRESHOLDS = (1_000_000, 5_000_000, 10_000_000, 20_000_000, 50_000_000, 100_000_000)
+_TOPIC_NOUNS = ("현금", "코인", "계좌", "이체", "송금", "거래소", "가상자산", "수표", "입금",
+                "출금", "매도", "매수", "cash", "account")
+
+
+def is_bare_threshold_fragment(text: str) -> bool:
+    """A short, cut-off utterance whose only figure is a statutory threshold.
+
+    "그럼 천만 원 기" / "천만 원" / "기준은 천만 원" arrive as whole turns when
+    the caller is cut short.  They carry no channel, no transaction verb and no
+    topic noun, so they cannot be a report of money moving; treating the figure
+    as a second payment is what doubled the case amount on two live calls.
+    """
+    flat = re.sub(r"\s+", "", text or "")
+    if not flat or len(flat) > 24:
+        return False
+    if _states_a_transaction(text):
+        return False
+    if any(noun in flat.lower() for noun in _TOPIC_NOUNS):
+        return False
+    amounts = extract_amounts(text)
+    return len(amounts) == 1 and amounts[0] in _STATUTORY_THRESHOLDS
+
+
 def is_reference_question(text: str) -> bool:
     """True when the caller is asking about a reporting threshold itself.
 

@@ -124,9 +124,9 @@ def test_recording_status_callback_keeps_metadata_only(client):
 # --- What the agent says about recording ---------------------------------
 
 
-def _privacy_turn(settings_used, text="계좌번호가 ***-***-******이고 이거 남나요?"):
+def _privacy_turn(settings_used, text="계좌번호가 ***-***-******이고 이거 남나요?", recording=False):
     agent = ComplianceAgent(settings_used)
-    state = CallState(call_sid="CA-test")
+    state = CallState(call_sid="CA-test", recording=recording)
     return agent.respond(state, text)
 
 
@@ -139,7 +139,7 @@ async def test_privacy_answer_stays_product_line_when_off():
 
 @pytest.mark.asyncio
 async def test_privacy_answer_tells_the_truth_when_on():
-    turn = await _privacy_turn(dataclasses.replace(settings, test_recording_enabled=True))
+    turn = await _privacy_turn(settings, recording=True)
     assert turn.intent == "privacy"
     assert "녹음되고 있습니다" in turn.text
     assert "녹음하지 않습니다" not in turn.text
