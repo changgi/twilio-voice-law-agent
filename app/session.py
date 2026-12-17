@@ -246,9 +246,18 @@ class CallSession:
         # The answer never leaves the line as an unfinished clause: the last
         # sentence the caller hears is closed here, not left to the template.
         segments[-1] = speech.close_sentence(segments[-1])
+        # And it leaves the line vertically: a pause after each clause, so the
+        # caller can weigh a figure before the next sentence arrives.
+        if self.settings.vertical_speech:
+            ssml = speech.supports_ssml(self.settings.tts_provider)
+            segments = [speech.verticalize(s, ssml=ssml,
+                                           breath_ms=self.settings.vertical_breath_ms)
+                        for s in segments]
         self._last_spoken = segments
-        await self._emit("speech", segments=segments, intent=turn.intent,
-                         chars=sum(len(s) for s in segments))
+        await self._emit("speech", segments=[speech.strip_breaks(s) for s in segments],
+                         intent=turn.intent,
+                         chars=sum(speech.spoken_chars(s) for s in segments),
+                         breaths=sum(speech.breath_count(s) for s in segments))
         self._speech = asyncio.create_task(self._stream(segments, started))
         try:
             await self._speech
@@ -267,8 +276,10 @@ class CallSession:
         """
         if not self.settings.playout_tail or not segments:
             return
-        chars = len(re.sub(r"\s+", "", "".join(segments)))
-        delay = min(12.0, self.settings.playout_pad_s + chars * self.settings.playout_sec_per_char)
+        chars = sum(speech.spoken_chars(s) for s in segments)
+        breaths = sum(speech.breath_seconds(s) for s in segments)
+        delay = min(12.0, self.settings.playout_pad_s + chars * self.settings.playout_sec_per_char
+                    + breaths)
         deadline = time.perf_counter() + max(0.0, delay)
         while time.perf_counter() < deadline:
             if self._stop_speaking.is_set():

@@ -119,6 +119,7 @@ pytest -q                                        # 90 passed
 | `agent.py` | 의도·슬롯·문장 렌더링(한/영) | 전화에서 이해되는 **짧은 문장**과 되묻기 |
 | `llm.py` (선택) | 사실 문장을 말투만 다듬음 | 모델이 조문을 새로 만들면 **폐기**하고 템플릿으로 되돌린다 |
 | `session.py` | 토큰 스트리밍·끼어들기·침묵·재연결·DTMF | "기술 데모"가 아니라 **전화 품질** |
+| `speech.py` | 금액 한글 수사 · 세로 발화(쉼) · 끝맺음 | 한 줄로 흘리지 않고 어절마다 눌러 읽기 |
 
 이 분리가 이 프로젝트의 핵심 주장입니다.
 LLM에게 "STR 요건 알려줘"라고 묻는 순간 환각 위험이 생기지만,
@@ -163,7 +164,7 @@ app/
   outbound.py      아웃바운드 발신(심사자 트리거)
   static/          index.html · simulator.html
 data/kofiu_legal_db.json
-tests/             214 항목
+tests/             227 항목
 scripts/           demo_call.py · screenshot_simulator.py · make_architecture.py
 docs/              architecture.png · simulator.png
 ```
@@ -174,6 +175,7 @@ docs/              architecture.png · simulator.png
 - `SUBMISSION.md` — Devpost 제출 문안(영문/국문), 요건 체크리스트
 - `DEMO_SCRIPT.md` — 3분 데모 영상 대본(국문/영문), 촬영 순서
 - `SECURITY_PRIVACY.md` — 개인정보 흐름과 보장 범위
+- `VERTICAL_SPEECH.md` — 세로 발화: 문장 생성·템플릿·발화 직전 세 겹의 호흡 규칙과 검증 범위
 - `DEPLOY.md` — 배포·Twilio 콘솔 설정·비용
 - `NOTICE` — 법령 데이터 출처
 

@@ -13,6 +13,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from app import speech as speech_module
 from app.agent import ComplianceAgent
 from app.config import Settings
 from app.live import MAX_EVENTS, LiveBus
@@ -94,7 +95,8 @@ def test_session_emits_the_turn_the_caller_hears(settings, bus):
     assert verdict["facts"]["count"] == 3
 
     speech = next(e for e in bus.snapshot()["events"] if e["kind"] == "speech")
-    assert speech["segments"] == session._last_spoken
+    # The desk shows the sentence, not the pause tags the phone line gets.
+    assert speech["segments"] == [speech_module.strip_breaks(s) for s in session._last_spoken]
     assert speech["segments"][-1].endswith(".")
 
 

@@ -25,7 +25,7 @@ from typing import Any, Dict, List
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
-from . import privacy, protocol, recording, twiml
+from . import privacy, protocol, recording, speech, twiml
 from .agent import ComplianceAgent
 from .config import profile, settings
 from .live import LiveBus
@@ -179,6 +179,10 @@ async def get_stats() -> Dict[str, Any]:
             "knowledge": {"statutes": 7, "articles": len(agent.index.articles),
                           "source": "국가법령정보센터 원문 (kofiu_legal_db.json)"},
             "llm_enabled": agent.llm.available,
+            "speech": {"vertical": settings.vertical_speech,
+                       "breath_ms": settings.vertical_breath_ms,
+                       "ssml": speech.supports_ssml(settings.tts_provider),
+                       "tts_provider": settings.tts_provider},
             "test_recording": {"enabled": recording_on(),
                                "env_flag": settings.test_recording_enabled,
                                "window_until": (datetime.fromtimestamp(recording.window_until(), timezone.utc)
@@ -357,7 +361,9 @@ async def simulator_ws(ws: WebSocket) -> None:
 
     async def send(msg: Dict[str, Any]) -> None:
         if msg.get("type") == "text":
-            await ws.send_json({"kind": "token", "token": msg.get("token", ""),
+            # The browser has no SSML: it shows and speaks the sentence itself.
+            await ws.send_json({"kind": "token",
+                                "token": speech.strip_breaks(msg.get("token", "")),
                                 "last": bool(msg.get("last"))})
         elif msg.get("type") == "end":
             await ws.send_json({"kind": "end",

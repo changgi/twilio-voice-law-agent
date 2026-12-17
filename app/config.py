@@ -85,6 +85,13 @@ class Settings:
     )
     silence_timeout_s: float = 8.0
     max_turns: int = 40
+
+    # --- Vertical speech ("세로 발화") -------------------------------
+    # Speak in short vertical units instead of one horizontal ribbon: a pause
+    # after every clause, one frame per sentence.  ``vertical_speech=False``
+    # turns the extra pause off without touching any wording.
+    vertical_speech: bool = True
+    vertical_breath_ms: int = 240
     # --- Ending the call ---------------------------------------------
     # ConversationRelay plays the tokens asynchronously, so an `end` frame sent
     # as soon as the last token goes out cuts the last words of the answer (the
@@ -157,6 +164,8 @@ def load_settings() -> Settings:
         ),
         silence_timeout_s=_float("SILENCE_TIMEOUT_S", 8.0),
         max_turns=_int("MAX_TURNS", 40),
+        vertical_speech=_flag("VERTICAL_SPEECH", True),
+        vertical_breath_ms=_int("VERTICAL_BREATH_MS", 240),
         playout_tail=_flag("PLAYOUT_TAIL", True),
         playout_pad_s=_float("PLAYOUT_PAD_S", 1.0),
         playout_sec_per_char=_float("PLAYOUT_SEC_PER_CHAR", 0.16),

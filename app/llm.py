@@ -33,7 +33,12 @@ SYSTEM_PROMPT = (
     "아래 '사실'만 사용해 2문장 이내의 구어체 한국어로 다시 말하세요. "
     "새로운 법 조문, 금액, 기한을 만들어내지 마세요. "
     "숫자와 조문 번호는 사실에 적힌 그대로만 쓰세요. "
-    "존댓말을 쓰고, 한 문장은 45자 이내로 짧게 끊으세요."
+    "존댓말을 쓰고, 한 문장은 45자 이내로 짧게 끊으세요.\n"
+    "말은 가로로 흘리지 말고 세로로 끊어 말하듯 쓰세요. "
+    "한 문장에는 한 가지만 담고, 금액·기한·조문 번호는 앞뒤 문장과 떼어 짧은 문장으로 따로 세우세요. "
+    "한 어절이나 짧은 어구 뒤에는 쉼표를 넣어 숨 쉴 자리를 만드세요. "
+    "'~하고, ~한데, ~면서'처럼 두 가지를 길게 이어 붙이지 마세요. "
+    "쉼표 뒤에는 한 칸을 띄우세요."
 )
 
 
@@ -149,18 +154,23 @@ class LLMClient:
 
 
 def split_sentences(text: str) -> List[str]:
-    """Split Korean speech into TTS friendly chunks."""
+    """Split Korean speech into TTS friendly chunks.
+
+    A chunk is what the caller hears between two breaths, so the limit is the
+    vertical one: a sentence that runs past ~50 characters is cut at its clause
+    comma rather than read as one ribbon (see :func:`app.speech.verticalize`).
+    """
     parts = re.split(r"(?<=[.!?。])\s+|(?<=다\.)\s*", text.strip())
     chunks = [p.strip() for p in parts if p and p.strip()]
     out: List[str] = []
     for chunk in chunks:
-        if len(chunk) <= 70:
+        if len(chunk) <= 50:
             out.append(chunk)
             continue
         # break long sentences at commas to keep each token short
         buf = ""
         for piece in re.split(r"(?<=,)\s*", chunk):
-            if len(buf) + len(piece) > 70 and buf:
+            if len(buf) + len(piece) > 50 and buf:
                 out.append(buf.strip())
                 buf = piece
             else:

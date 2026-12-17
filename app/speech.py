@@ -16,6 +16,17 @@ citations.
 
 The display text is untouched: the transcript, the simulator's metadata and the
 HTTP responses keep the compact numeric form.
+
+Two more shaping steps run on everything that is spoken, in this order:
+
+1. :func:`normalize_for_speech` — digits to Hangul numerals (above).
+2. :func:`verticalize` — the vertical ("세로") breath: a short pause after every
+   clause comma.  Korean speech read without those gaps flows sideways: a
+   caller hears one stream and has no time to weigh a figure before the next
+   arrives.  The rule comes from the way an announcer teaches it — speak
+   vertically, press each word down, leave a little air between the phrases —
+   and it is applied where the ear can hear it: after a clause, around a
+   figure, and between sentences.
 """
 
 from __future__ import annotations
@@ -136,6 +147,115 @@ def normalize_for_speech(text: str) -> str:
     out = _AMOUNT_BEFORE_WON.sub(_rewrite_amount, text)
     out = _COMMA_NUMBER.sub(_rewrite_number, out)
     return out
+
+
+# ---------------------------------------------------------------------------
+# The vertical breath ("세로 발화")
+# ---------------------------------------------------------------------------
+#
+# Speaking in a straight line is what makes a phone agent sound like a machine
+# reading a paragraph: the caller gets one long ribbon of sound and has to hold
+# a figure, a deadline and an article number in their head at the same time.
+# The announcer's rule is the opposite — press each phrase down, leave a short
+# gap, let the words land one at a time.
+#
+# On this line that gap has to be asked for explicitly.  Korean TTS gives a
+# comma about 150 ms, which is not enough to separate two duties in a report
+# answer, so a clause comma is followed by an SSML ``<break/>`` and the pause
+# doubles.  ConversationRelay passes SSML inside a ``text`` token through to the
+# TTS provider (Twilio documents this; Google and Amazon support ``<break>``,
+# ElevenLabs v3/v4 do not), so the depth of the pause depends on the provider:
+# with a provider that has no SSML the text is left exactly as it was and only
+# the sentence-per-frame gap remains.
+#
+# What is *not* touched: a comma that is a thousands separator (``1,025권``), the
+# inside of a citation (``특정금융정보법 제4조의2``), an amount already rewritten
+# to Hangul (``이천칠백만 원``), and English, where the punctuation already reads
+# as a pause.  Those are the strings a caller checks the answer against, so a
+# pause may never split them.
+
+BREATH_MS = 240        # after a clause comma: the ear catches up
+
+#: Providers that accept SSML inside a ``text`` token.
+_SSML_PROVIDERS = {"google", "amazon"}
+
+_BREAK_TAG = re.compile(r"<break\b[^>]*>")
+
+
+def supports_ssml(provider: str) -> bool:
+    """Whether this TTS provider reads SSML passed inside a token."""
+    return (provider or "").strip().lower() in _SSML_PROVIDERS
+
+
+def _breath_points(text: str) -> list:
+    """Indexes where the speaker takes air — a comma or full stop between words.
+
+    Three things are never a breath point: a thousands separator (``1,025``),
+    punctuation inside a word (``제4조의2``, ``3.5``), and the closing stop at the
+    end of the sentence (the frame boundary already ends the answer there).
+    """
+    marks = []
+    for i, ch in enumerate(text):
+        if ch not in ",，。.!?":
+            continue
+        prev = text[i - 1] if i else ""
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        if prev.isdigit() and nxt.isdigit():
+            continue          # 1,025 / 27,000,000: a thousands mark, not a stop
+        if nxt not in (" ", "\t", "\n"):
+            continue          # 제4조의2 / 3.5 / the closing stop: punctuation inside a word or the end
+        marks.append(i)
+    return marks
+
+
+def verticalize(text: str, *, ssml: bool = True,
+                breath_ms: int = BREATH_MS) -> str:
+    """Speak it vertically: a pause after each clause, not one long ribbon.
+
+    Returns *text* unchanged when there is nothing to breathe (no clause comma,
+    no Hangul) or when the caller's provider has no SSML — every branch is
+    idempotent, so calling it twice never doubles a pause.
+    """
+    if not text or not _HANGUL.search(text):
+        return text
+    if not ssml or _BREAK_TAG.search(text):
+        return text
+    marks = _breath_points(text)
+    if not marks:
+        return text
+    tag = f'<break time="{int(breath_ms)}ms"/>'
+    out = []
+    last = 0
+    for i in marks:
+        out.append(text[last:i + 1])     # keep the comma: the TTS gives it its own fall
+        out.append(" " + tag)            # the gap sits where the comma already is
+        last = i + 1
+    out.append(text[last:])
+    return "".join(out)
+
+
+def strip_breaks(text: str) -> str:
+    """The same sentence without the pause tags — for screens and the browser."""
+    return re.sub(r"[ \t]{2,}", " ", _BREAK_TAG.sub("", text or "")).strip()
+
+
+def spoken_chars(text: str) -> int:
+    """Characters the TTS actually reads (pause tags do not take time to say)."""
+    return len(re.sub(r"\s+", "", strip_breaks(text)))
+
+
+def breath_count(text: str) -> int:
+    """How many pauses a token asks for."""
+    return len(_BREAK_TAG.findall(text or ""))
+
+
+def breath_seconds(text: str) -> float:
+    """How long the pauses inside *text* add to the audio."""
+    total = 0.0
+    for tag in _BREAK_TAG.findall(text or ""):
+        m = re.search(r'time="(\d+)ms"', tag)
+        total += int(m.group(1)) / 1000 if m else BREATH_MS / 1000
+    return total
 
 
 # ---------------------------------------------------------------------------
