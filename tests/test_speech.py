@@ -53,8 +53,8 @@ def test_won_words(n, expected):
 
 @pytest.mark.parametrize("text,expected", [
     # the two live-line failures
-    ("현금등 1,000만 원으로 1거래일 기준 1천만원 이상입니다.",
-     "현금등 천만 원으로 1거래일 기준 천만원 이상입니다."),
+    ("현금 등 1,000만 원으로 1거래일 기준 1천만원 이상입니다.",
+     "현금 등 천만 원으로 1거래일 기준 천만원 이상입니다."),
     ("금액 2,700만 원, 3건, 현금", "금액 이천칠백만 원, 3건, 현금"),
     # a bare digit amount, the form the summary used to speak
     ("금액: 27,000,000원 (3건)", "금액: 이천칠백만원 (3건)"),
@@ -85,14 +85,14 @@ def test_english_is_untouched():
 
 
 def test_normalisation_is_idempotent():
-    once = normalize_for_speech("금액 2,700만 원 / 현금등 1,000만 원")
+    once = normalize_for_speech("금액 2,700만 원 / 현금 등 1,000만 원")
     assert normalize_for_speech(once) == once
 
 
 def test_no_comma_digit_group_survives():
     import re
 
-    text = "금액 2,700만 원, 현금등 27,000,000원, 1,000만 원 기준"
+    text = "금액 2,700만 원, 현금 등 27,000,000원, 1,000만 원 기준"
     assert not re.search(r"\d,\d{3}", normalize_for_speech(text))
 
 

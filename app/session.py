@@ -18,7 +18,7 @@ import json
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from . import privacy, protocol, speech
 from .agent import CallState, ComplianceAgent, Turn
@@ -76,6 +76,23 @@ class CallSession:
         self.custom_parameters: Dict[str, str] = {}
         self.started_at = time.time()
         self.on_turn: Optional[Callable[[Turn], Awaitable[None]]] = None
+        # Optional observer for the live judgement desk.  Receives masked text
+        # only; nothing is persisted (see app/live.py).
+        self.on_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None
+
+    async def _emit(self, kind: str, **data: Any) -> None:
+        if self.on_event is None:
+            return
+        event: Dict[str, Any] = {"kind": kind,
+                                 "t": round(time.time() - self.started_at, 3),
+                                 "call_sid": self.call_sid,
+                                 "language": self.state.language}
+        event.update(data)
+        try:
+            await self.on_event(event)
+        except Exception:
+            # A dashboard must never be able to break a phone call.
+            pass
 
     # -- lifecycle -------------------------------------------------------
     async def on_setup(self, msg: Dict[str, object]) -> None:
@@ -86,6 +103,8 @@ class CallSession:
             # several institutions; it is never spoken back.
             self.state.history_masked.append(f"[tenant:{tenant}]")
         self.stats.calls += 1
+        await self._emit("call_started", tenant=tenant or "default",
+                         channel=self.custom_parameters.get("channel", "pstn"))
 
     async def handle(self, msg: Dict[str, object]) -> None:
         kind = msg.get("type")
@@ -117,8 +136,31 @@ class CallSession:
         if masked.findings:
             notice = masked.spoken_notice()
 
+        await self._emit("caller", text=masked.text,
+                         masked=[f.kind for f in masked.findings],
+                         chars=len(masked.text))
+
         started = time.perf_counter()
         turn = await self.agent.respond(self.state, masked.text)
+        answer_ms = round((time.perf_counter() - started) * 1000, 1)
+        facts = turn.facts or {}
+        amount_words = []
+        for amount in (facts.get("amounts") or []):
+            try:
+                amount_words.append(speech.won_words(int(amount)))
+            except (TypeError, ValueError):
+                continue
+        await self._emit(
+            "verdict",
+            intent=turn.intent,
+            answer_ms=answer_ms,
+            verdicts=[v if isinstance(v, dict) else v.as_dict() for v in turn.verdicts],
+            citations=list(turn.citations or []),
+            facts=facts,
+            amount_words=amount_words,
+            handoff=bool(turn.handoff),
+            close=bool(turn.close),
+        )
         if turn.intent == "unknown":
             self.stats.abstains += 1
         if turn.model_used:
@@ -143,15 +185,18 @@ class CallSession:
         await self._speak(turn, started)
         if turn.handoff:
             await self._wait_for_playback(self._last_spoken)
+            await self._emit("handoff", reason="human_handoff")
             await self.send(protocol.end(handoff=turn.handoff))
             self.closed = True
         elif turn.close:
             await self._wait_for_playback(self._last_spoken)
+            await self._emit("ended", reason="caller_goodbye")
             await self.send(protocol.end())
             self.closed = True
 
     async def _on_interrupt(self, msg: Dict[str, object]) -> None:
         self.stats.interrupts += 1
+        await self._emit("interrupt")
         self._stop_speaking.set()
         if self._speech and not self._speech.done():
             self._speech.cancel()
@@ -160,6 +205,7 @@ class CallSession:
             self.state.history_masked.append(f"[interrupted at {len(privacy.mask(partial).text)} chars]")
 
     async def _on_dtmf(self, digit: str) -> None:
+        await self._emit("dtmf", digit=digit)
         if digit == "1":
             turn = self.agent._summary_turn(self.state)
             await self._speak(turn, time.perf_counter())
@@ -167,12 +213,14 @@ class CallSession:
             turn = self.agent._handoff(self.state)
             await self._speak(turn, time.perf_counter())
             await self._wait_for_playback(self._last_spoken)
+            await self._emit("handoff", reason="dtmf")
             await self.send(protocol.end(handoff=turn.handoff or {"reason": "human_handoff"}))
             self.closed = True
         elif digit == "3":
             turn = self.agent._goodbye(self.state)
             await self._speak(turn, time.perf_counter())
             await self._wait_for_playback(self._last_spoken)
+            await self._emit("ended", reason="dtmf")
             await self.send(protocol.end())
             self.closed = True
         elif digit == "0":
@@ -194,6 +242,8 @@ class CallSession:
         # sentence the caller hears is closed here, not left to the template.
         segments[-1] = speech.close_sentence(segments[-1])
         self._last_spoken = segments
+        await self._emit("speech", segments=segments, intent=turn.intent,
+                         chars=sum(len(s) for s in segments))
         self._speech = asyncio.create_task(self._stream(segments, started))
         try:
             await self._speech

@@ -27,6 +27,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from . import privacy, protocol, twiml
 from .agent import ComplianceAgent
 from .config import profile, settings
+from .live import LiveBus
 from .outbound import place_outbound_call, twiml_url_for
 from .session import CallSession, SessionStore, Stats
 
@@ -39,6 +40,7 @@ app = FastAPI(title="Voice AML Desk", version="1.0.0",
 agent = ComplianceAgent(settings)
 stats = Stats()
 store = SessionStore()
+live = LiveBus()
 LEDGER = privacy.PrivacyLedger()
 RECORDING_EVENTS: List[Dict[str, str]] = []
 STATIC = Path(__file__).resolve().parent / "static"
@@ -103,6 +105,47 @@ async def index() -> str:
 @app.get("/simulator", response_class=HTMLResponse)
 async def simulator() -> str:
     return (STATIC / "simulator.html").read_text(encoding="utf-8")
+
+
+@app.get("/desk", response_class=HTMLResponse)
+async def desk() -> str:
+    """Live judgement desk: the call as it happens, turn by turn."""
+    return (STATIC / "desk.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/live/state")
+async def live_state() -> Dict[str, Any]:
+    return live.snapshot()
+
+
+@app.get("/api/live")
+async def live_stream(request: Request):
+    """Server-sent events: one JSON line per call event (masked only)."""
+    import asyncio as _asyncio
+    from fastapi.responses import StreamingResponse
+
+    queue = live.subscribe()
+
+    async def generate():
+        try:
+            snapshot = live.snapshot()
+            yield "data: " + json.dumps({"kind": "snapshot", **snapshot}, ensure_ascii=False) + "\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event = await _asyncio.wait_for(queue.get(), timeout=15.0)
+                except _asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+                    continue
+                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+        finally:
+            live.unsubscribe(queue)
+
+    return StreamingResponse(generate(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Accel-Buffering": "no",
+                                      "Connection": "keep-alive"})
 
 
 @app.get("/health")
@@ -213,6 +256,7 @@ async def conversation_relay(ws: WebSocket) -> None:
                 else:
                     session = CallSession(call_sid, send, agent, settings, stats)
                     store.put(session)
+                session.on_event = live.publish
                 await session.on_setup(msg)
                 continue
             if session is None:
@@ -256,6 +300,7 @@ async def simulator_ws(ws: WebSocket) -> None:
             await ws.send_json({"kind": "language", "tts": msg.get("ttsLanguage")})
 
     session = CallSession(sid, send, agent, settings, stats)
+    session.on_event = live.publish
 
     async def on_turn(turn) -> None:
         turn_meta.clear()

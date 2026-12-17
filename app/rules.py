@@ -9,7 +9,7 @@ and the model, when enabled, only phrases the result.
 Thresholds used (from 특정금융정보법, 시행령 values noted where the statute
 delegates them):
 
-* CTR  — 현금등 1천만원 이상, 동일 금융회사·동일인·1거래일, 30일 이내 보고
+* CTR  — 현금 등 1천만원 이상, 동일 금융회사·동일인·1거래일, 30일 이내 보고
 * CTR  — 보고 회피 목적의 분할이 의심되면 그 사실도 보고 (제4조의2)
 * STR  — 금액 기준 없음, "합당한 근거"가 있으면 지체 없이 보고 (제4조)
 * CDD  — 계좌 신규개설, 또는 대통령령이 정한 금액 이상의 일회성 거래 (제5조의2)
@@ -25,7 +25,7 @@ from typing import Dict, List, Optional, Sequence, Set
 # Korean amount parsing
 # ---------------------------------------------------------------------------
 
-# CTR — "현금등 1천만원 이상" (법 제4조의2가 5천만원 범위에서 대통령령에 위임, 현행 시행령 값)
+# CTR — "현금 등 1천만원 이상" (법 제4조의2가 5천만원 범위에서 대통령령에 위임, 현행 시행령 값)
 CTR_THRESHOLD = 10_000_000
 # Travel Rule — 전신송금 정보 제공은 "500만원 범위에서 대통령령으로 정하는 금액" 이상
 TRAVEL_RULE_MIN = 1_000_000
@@ -407,7 +407,7 @@ def evaluate(facts: Facts) -> List[Verdict]:
             label="고액현금거래 보고(CTR) 대상",
             level="report",
             citations=["특정금융정보법 제4조의2"],
-            basis=f"현금등 {won_text(total)}으로 1거래일 기준 1천만원 이상입니다.",
+            basis=f"현금 등 {won_text(total)}으로 1거래일 기준 1천만원 이상입니다.",
             action="거래일부터 30일 이내에 CTR로 보고하세요.",
         ))
 

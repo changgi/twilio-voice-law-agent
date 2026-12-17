@@ -639,7 +639,7 @@ class ComplianceAgent:
                         facts=state.facts.as_dict(), verdicts=[v.as_dict() for v in state.verdicts])
 
         segments = ["기준부터 정리해 드리겠습니다.",
-                    "고액현금거래보고는 현금등 1천만 원 이상을 같은 고객, 1거래일 기준으로 주고받으면 대상이고, "
+                    "고액현금거래보고는 현금 등 1천만 원 이상을 같은 고객, 1거래일 기준으로 주고받으면 대상이고, "
                     "거래일부터 30일 이내에 보고합니다. 근거는 특정금융정보법 제4조의2입니다.",
                     "의심거래보고는 금액 기준이 없습니다. 불법재산이라는 합당한 근거가 있으면 "
                     "금액과 상관없이 지체 없이 보고합니다. 근거는 같은 법 제4조입니다.",
@@ -658,7 +658,7 @@ class ComplianceAgent:
                 segments.append(f"앞서 말씀드린 대로 이 건은 {head.label}입니다. 근거는 {cite}입니다.")
         else:
             quoted = won_words(facts.reference_amounts[0]) if facts.reference_amounts else "그 금액"
-            segments.append(f"말씀하신 {quoted}은 현금등 보고 기준 금액입니다. "
+            segments.append(f"말씀하신 {quoted}은 현금 등 보고 기준 금액입니다. "
                             "거래 금액에는 더하지 않았습니다. "
                             "실제로 오간 금액이 얼마였는지 말씀해 주시면 그 금액으로 다시 판단해 드리겠습니다.")
         segments.append(self._menu(state.language, short=True, turn=state.turns - 1))

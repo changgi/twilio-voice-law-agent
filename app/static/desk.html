@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>통화 감독관 · 실시간 판정 데스크</title>
+<style>
+  :root{
+    --bg:#080b12; --panel:#0e1420; --panel2:#121a28; --line:#1e2a3d;
+    --ink:#e8eef9; --muted:#8ea0bb; --dim:#5c6d88;
+    --accent:#4fd1c5; --accent2:#7dd3fc; --warn:#f6ad55; --bad:#f56565; --ok:#68d391;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:radial-gradient(1200px 700px at 18% -10%,#12203a 0%,var(--bg) 55%);
+    color:var(--ink);font-family:'Noto Sans CJK KR','Noto Sans KR',Pretendard,'Malgun Gothic',sans-serif;
+    font-size:16px;-webkit-font-smoothing:antialiased;
+  }
+  .wrap{height:100vh;display:flex;flex-direction:column;padding:22px 28px 16px}
+  header{display:flex;align-items:center;gap:18px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+  .mark{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#2b6cb0);
+    display:grid;place-items:center;font-weight:700;font-size:19px;color:#04121c}
+  .titles h1{margin:0;font-size:20px;letter-spacing:-.2px}
+  .titles p{margin:2px 0 0;color:var(--muted);font-size:12.5px;letter-spacing:.2px}
+  .spacer{flex:1}
+  .live{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--muted);
+    border:1px solid var(--line);border-radius:999px;padding:7px 14px;background:var(--panel)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+  .live.on .dot{background:var(--bad);box-shadow:0 0 0 0 rgba(245,101,101,.7);animation:pulse 1.6s infinite}
+  .live.idle .dot{background:var(--warn)}
+  @keyframes pulse{70%{box-shadow:0 0 0 9px rgba(245,101,101,0)}100%{box-shadow:0 0 0 0 rgba(245,101,101,0)}}
+  .timers{display:flex;gap:22px;align-items:baseline}
+  .timer{font-variant-numeric:tabular-nums;font-size:26px;font-weight:600;letter-spacing:.5px}
+  .timer small{font-size:11px;color:var(--dim);font-weight:400;margin-left:6px;letter-spacing:0}
+  main{flex:1;display:grid;grid-template-columns:1.32fr 1fr;gap:18px;padding-top:16px;min-height:0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;min-height:0;display:flex;flex-direction:column}
+  .card h2{margin:0;padding:13px 18px;font-size:12px;letter-spacing:1.4px;color:var(--muted);
+    text-transform:uppercase;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+  .card h2 .n{margin-left:auto;color:var(--dim);letter-spacing:0;text-transform:none;font-size:11.5px}
+  /* transcript */
+  #feed{flex:1;overflow:hidden;padding:16px 18px;display:flex;flex-direction:column;gap:12px;justify-content:flex-start}
+  .row{display:flex;flex-direction:column;gap:4px;animation:in .28s ease-out}
+  @keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .who{font-size:11.5px;letter-spacing:.4px;color:var(--dim)}
+  .bubble{padding:11px 14px;border-radius:12px;line-height:1.55;font-size:16.5px;max-width:96%}
+  .caller{align-items:flex-end;text-align:left}
+  .caller .who{color:var(--accent2)}
+  .caller .bubble{background:#10243a;border:1px solid #1d3d5c}
+  .agent .who{color:var(--accent)}
+  .agent .bubble{background:#0d1b1c;border:1px solid #17403c}
+  .sys{align-items:center;text-align:center;color:var(--dim);font-size:12.5px;letter-spacing:.3px}
+  .chip{display:inline-block;margin-left:8px;font-size:11px;padding:1px 7px;border-radius:999px;
+    background:#241a13;color:var(--warn);border:1px solid #4a2f18;vertical-align:middle}
+  /* judgement */
+  .jbody{flex:1;overflow:hidden;padding:14px 18px;display:flex;flex-direction:column;gap:12px}
+  .intent{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--muted)}
+  .pill{padding:3px 10px;border-radius:999px;background:#12202f;border:1px solid var(--line);
+    color:var(--accent2);font-size:12px;letter-spacing:.3px}
+  .verdicts{display:flex;flex-direction:column;gap:9px}
+  .v{border-radius:11px;padding:11px 13px;border:1px solid var(--line);background:var(--panel2)}
+  .v .top{display:flex;align-items:center;gap:8px}
+  .v .name{font-size:15.5px;font-weight:600}
+  .v .lvl{margin-left:auto;font-size:10.5px;letter-spacing:.8px;padding:2px 8px;border-radius:6px}
+  .v.report{border-color:#5a2b2b;background:#1a1114}
+  .v.report .lvl{background:#3a1d1d;color:#ff9b9b}
+  .v.review{border-color:#5a4526;background:#1a1611}
+  .v.review .lvl{background:#3a2e19;color:#ffcf8b}
+  .v.guidance .lvl{background:#152a34;color:#9fd8f0}
+  .v .law{font-size:12px;color:var(--muted);margin-top:5px;line-height:1.45}
+  .facts{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+  .fact{background:#0b1220;border:1px solid var(--line);border-radius:9px;padding:8px 11px}
+  .fact .k{font-size:10.5px;letter-spacing:.7px;color:var(--dim);text-transform:uppercase}
+  .fact .v2{font-size:14.5px;margin-top:3px;font-variant-numeric:tabular-nums}
+  .cites{display:flex;flex-wrap:wrap;gap:7px}
+  .cite{font-size:12px;padding:4px 9px;border-radius:7px;background:#0d241f;border:1px solid #1d4a3f;color:#9fe6cf}
+  /* privacy footer */
+  footer{display:flex;gap:10px;align-items:center;margin-top:14px}
+  .meter{flex:1;display:flex;gap:10px}
+  .m{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:9px 13px;display:flex;align-items:baseline;gap:9px}
+  .m .k{font-size:10.5px;letter-spacing:.8px;color:var(--dim);text-transform:uppercase}
+  .m .num{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;margin-left:auto}
+  .m.zero .num{color:var(--ok)}
+  .empty{color:var(--dim);font-size:13.5px;line-height:1.6}
+  .empty b{color:var(--muted);font-weight:600}
+  .badge-src{font-size:11px;color:var(--dim);white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="mark">話</div>
+    <div class="titles">
+      <h1>통화 감독관 · Voice AML Desk</h1>
+      <p>실시간 판정 데스크 — 걸려온 통화의 판정·근거 조문·무보관 카운터</p>
+    </div>
+    <div class="spacer"></div>
+    <div class="timers">
+      <div class="timer" id="elapsed">00:00<small>통화 시간</small></div>
+    </div>
+    <div class="live idle" id="liveBadge"><span class="dot"></span><span id="liveText">대기 중</span></div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>통화 <span class="n" id="callId">—</span></h2>
+      <div id="feed">
+        <div class="empty" id="hint">
+          <b>+1 650-252-2401</b> 로 걸려온 통화를 기다립니다.<br>
+          발신자가 말한 문장은 개인정보를 가린 뒤에만 이 화면에 나타나고, 통화가 끝나면 메모리에서 사라집니다.
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>판정 <span class="n" id="rules">법령 7 · 조문 45</span></h2>
+      <div class="jbody">
+        <div class="intent" id="intentRow">
+          <span class="pill" id="intent">intent —</span>
+          <span id="latency"></span>
+        </div>
+        <div class="verdicts" id="verdicts">
+          <div class="empty">아직 판정이 없습니다. 발신자가 거래 내용을 말하면 이 자리에 보고 의무가 나옵니다.</div>
+        </div>
+        <div class="facts" id="facts"></div>
+        <div class="cites" id="cites"></div>
+        <div class="badge-src">근거: 국가법령정보센터 원문 · 특정금융정보법 · 가상자산이용자보호법 · 외국환거래법</div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="meter">
+      <div class="m"><span class="k">raw_chars_stored</span><span class="num" id="stored">0</span></div>
+      <div class="m"><span class="k">가린 개인정보</span><span class="num" id="masked">0</span></div>
+      <div class="m"><span class="k">turns</span><span class="num" id="turns">0</span></div>
+      <div class="m"><span class="k">응답 p50</span><span class="num" id="p50">—</span></div>
+    </div>
+  </footer>
+</div>
+
+<script>
+const feed = document.getElementById('feed');
+const hint = document.getElementById('hint');
+const verdictsEl = document.getElementById('verdicts');
+const factsEl = document.getElementById('facts');
+const citesEl = document.getElementById('cites');
+const intentEl = document.getElementById('intent');
+const latencyEl = document.getElementById('latency');
+const badge = document.getElementById('liveBadge');
+const liveText = document.getElementById('liveText');
+const elapsedEl = document.getElementById('elapsed');
+const callIdEl = document.getElementById('callId');
+
+let startedAt = null, ended = false, timer = null;
+const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+function tick(){
+  if (!startedAt) return;
+  const s = Math.max(0, Math.floor((Date.now() - startedAt)/1000));
+  elapsedEl.innerHTML = String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0') + '<small>통화 시간</small>';
+}
+
+function push(node){
+  hint && hint.remove();
+  feed.appendChild(node);
+  while (feed.children.length > 9) feed.removeChild(feed.firstChild);
+}
+
+function addCaller(text, masked){
+  const row = document.createElement('div');
+  row.className = 'row caller';
+  const chips = (masked || []).map(k => `<span class="chip">${esc(k)} 가림</span>`).join('');
+  row.innerHTML = `<div class="who">발신자</div><div class="bubble">${esc(text)}${chips}</div>`;
+  push(row);
+}
+
+function addAgent(segments){
+  const row = document.createElement('div');
+  row.className = 'row agent';
+  row.innerHTML = `<div class="who">통화 감독관</div><div class="bubble">${segments.map(esc).join('<br>')}</div>`;
+  push(row);
+}
+
+function addSys(text){
+  const row = document.createElement('div');
+  row.className = 'row sys';
+  row.textContent = text;
+  push(row);
+}
+
+const LVL = {report:'보고 의무', review:'검토 필요', guidance:'안내'};
+
+function renderVerdict(e){
+  intentEl.textContent = 'intent · ' + (e.intent || '—');
+  latencyEl.textContent = e.answer_ms != null ? `판정 ${e.answer_ms} ms` : '';
+  const vs = e.verdicts || [];
+  verdictsEl.innerHTML = vs.length ? vs.map(v => {
+    const law = (v.citations || []).join(' · ');
+    return `<div class="v ${esc(v.level)}">
+      <div class="top"><span class="name">${esc(v.label)}</span><span class="lvl">${esc(LVL[v.level] || v.level)}</span></div>
+      <div class="law">${esc(law)}${v.basis ? ' — ' + esc(v.basis) : ''}</div>
+    </div>`;
+  }).join('') : '<div class="empty">이번 턴에는 보고 의무가 없습니다.</div>';
+
+  const f = e.facts || {};
+  const rows = [];
+  const amounts = (f.amounts || []).filter(Boolean);
+  const words = (e.amount_words || []).filter(Boolean);
+  if (amounts.length) rows.push(['금액', words.length ? words.join(' + ') : amounts.map(a => Number(a).toLocaleString('ko-KR') + '원').join(' + ')]);
+  if (f.count) rows.push(['횟수', f.count + '건']);
+  const ch = (f.channels || []);
+  const shape = [];
+  if (f.cash) shape.push('현금');
+  if (f.cashout) shape.push('현금화');
+  if (shape.length) rows.push(['형태', shape.join(' · ')]);
+  if (ch.length) rows.push(['채널', ch.join(' · ')]);
+  if (f.split_hint) rows.push(['분할', '정황 있음']);
+  if (f.suspicion) rows.push(['의심', '있음']);
+  if (f.new_account) rows.push(['계좌', '신규']);
+  factsEl.innerHTML = rows.map(([k,v]) => `<div class="fact"><div class="k">${esc(k)}</div><div class="v2">${esc(v)}</div></div>`).join('');
+
+  const cites = e.citations || [];
+  citesEl.innerHTML = cites.map(c => `<span class="cite">${esc(c)}</span>`).join('');
+}
+
+function handle(ev){
+  if (ev.kind === 'snapshot'){
+    if (ev.call && ev.call.started_at){ startedAt = ev.call.started_at*1000; tick(); }
+    (ev.events || []).forEach(handle);
+    return;
+  }
+  if (ev.kind === 'call_started'){
+    startedAt = Date.now(); ended = false;
+    feed.innerHTML = ''; verdictsEl.innerHTML = '<div class="empty">판정 대기 중…</div>';
+    factsEl.innerHTML = ''; citesEl.innerHTML = '';
+    badge.className = 'live on'; liveText.textContent = '통화 중';
+    callIdEl.textContent = (ev.call_sid || '').slice(0, 12);
+    addSys('통화 연결됨 · ' + (ev.channel === 'pstn' ? 'PSTN 전화선' : ev.channel || 'pstn'));
+    clearInterval(timer); timer = setInterval(tick, 500); tick();
+  } else if (ev.kind === 'caller'){
+    addCaller(ev.text, ev.masked);
+  } else if (ev.kind === 'verdict'){
+    renderVerdict(ev);
+  } else if (ev.kind === 'speech'){
+    addAgent(ev.segments || []);
+  } else if (ev.kind === 'dtmf'){
+    addSys('키패드 ' + ev.digit + ' 입력');
+  } else if (ev.kind === 'interrupt'){
+    addSys('발신자 말 얹음 — 재생 즉시 중단');
+  } else if (ev.kind === 'handoff'){
+    addSys('실무자 연결'); ended = true;
+  } else if (ev.kind === 'ended'){
+    addSys('통화 종료 · 이 통화의 원문은 저장되지 않았습니다');
+    ended = true; badge.className = 'live idle'; liveText.textContent = '통화 종료';
+    clearInterval(timer);
+  }
+}
+
+// live feed
+function connect(){
+  const src = new EventSource('/api/live');
+  src.onmessage = m => { try { handle(JSON.parse(m.data)); } catch(e){} };
+  src.onerror = () => { badge.className = 'live idle'; if (!ended) liveText.textContent = '재연결 중'; };
+  src.onopen = () => { if (!ended) { badge.className = 'live ' + (startedAt ? 'on' : 'idle'); liveText.textContent = startedAt ? '통화 중' : '대기 중'; } };
+}
+connect();
+
+// counters
+async function counters(){
+  try{
+    const r = await fetch('/stats', {cache:'no-store'});
+    const d = await r.json();
+    document.getElementById('stored').textContent = d.privacy.raw_chars_stored;
+    document.getElementById('masked').textContent = d.privacy.masked_total;
+    document.getElementById('turns').textContent = d.stats.turns;
+    document.getElementById('p50').textContent = d.stats.first_token_ms_p50 == null ? '—' : d.stats.first_token_ms_p50 + ' ms';
+    document.getElementById('rules').textContent = '법령 ' + d.knowledge.statutes + ' · 조문 ' + d.knowledge.articles;
+  }catch(e){}
+}
+counters(); setInterval(counters, 2000);
+</script>
+</body>
+</html>
