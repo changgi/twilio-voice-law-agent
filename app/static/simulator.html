@@ -73,6 +73,7 @@
       <div class="callbar">
         <button id="start" class="primary">통화 시작</button>
         <button id="mic" class="mic" disabled>🎙 말하기</button>
+        <button id="langToggle" class="ghost" disabled title="음성인식·TTS 언어 전환 (한국어 / English)">🌐 KO</button>
         <button id="hangup" class="ghost" disabled>종료</button>
         <span class="state"><span id="dot" class="dot"></span><span id="status">대기 중</span></span>
       </div>
@@ -82,7 +83,7 @@
       </div>
 
       <div class="row">
-        <input id="text" type="text" placeholder="예: 손님이 현금으로 구백만 원씩 세 번 나눠서 넣었는데 보고해야 하나요?" disabled/>
+        <input id="text" type="text" placeholder="예: 손님이 현금으로 구백만 원씩 세 번 나눠서 넣었는데 보고해야 하나요? (한국어/English)" disabled/>
         <button id="send" disabled>보내기</button>
       </div>
 
@@ -92,6 +93,10 @@
         <button data-say="가상자산 거래소에서 이상거래가 보이면 어디에 보고하나요?">가상자산 이상거래</button>
         <button data-say="보이스피싱 피해 계좌인 것 같아요">보이스피싱 지급정지</button>
         <button data-say="오늘 점심 뭐 먹을까요?">범위 밖 질문</button>
+        <button data-say="A customer deposited 12 million won in cash in three deposits today. What do I need to file?">EN · Cash 12M × 3</button>
+        <button data-say="A new account received 50 million won and emptied it the same day. Is this suspicious?">EN · New account 50M</button>
+        <button data-say="How does Korea's CTR compare with the US $10,000 threshold?">EN · CTR vs US</button>
+        <button data-say="When is it due?">EN · When is it due?</button>
       </div>
 
       <div class="row" style="margin-top:10px">
@@ -109,19 +114,26 @@
 
     <aside>
       <section class="card">
-        <h2>판단 패널</h2>
-        <div id="verdicts" style="min-height:26px"><span class="chip">아직 판단 없음</span></div>
+        <h2>판단 패널 · Judgement</h2>
+        <div class="kv" id="llmInfo">
+          <div>모드</div><div id="modeBadge">Rule engine</div>
+          <div>first_token_ms</div><div id="firstToken">—</div>
+          <div>llm_first_token_ms</div><div id="llmFirstToken">—</div>
+        </div>
+        <div id="verdicts" style="min-height:26px;margin-top:10px"><span class="chip">아직 판단 없음</span></div>
+        <div id="verdictDetail"></div>
         <div class="kv" id="facts"></div>
         <div style="margin-top:10px" id="cites"></div>
       </section>
       <section class="card" style="margin-top:16px">
-        <h2>개인정보 처리</h2>
+        <h2>개인정보 처리 · Privacy</h2>
         <div class="kv">
           <div>마스킹</div><div id="masked">0건</div>
-          <div>원문 저장</div><div>0 bytes (통화 종료 시 메모리 폐기)</div>
+          <div>원문 저장</div><div><b style="color:var(--accent)">raw_chars_stored: 0</b> (통화 종료 시 메모리 폐기)</div>
           <div>지식 근거</div><div>7개 법령 · 45개 조문</div>
         </div>
-        <div class="note">말씀하신 계좌·주민번호·전화번호는 규칙 엔진과 모델에 닿기 전에 마스킹됩니다. 화면에 보이는 것도 마스킹된 문장입니다.</div>
+        <div id="maskPatterns" style="margin-top:10px"></div>
+        <div class="note">말씀하신 계좌·주민번호·전화번호는 규칙 엔진과 모델에 닿기 전에 마스킹됩니다. 화면에 보이는 것도 마스킹된 문장이고, 아래에는 남는 안전 패턴만 표시합니다.</div>
       </section>
     </aside>
   </div>
@@ -165,6 +177,7 @@ const sim = {
   ttsPrimed: false,
   streamBubble: null,    // bubble the current answer's tokens are appended to
   streamText: '',        // the answer so far, one space between frames
+  lang: 'ko-KR',         // recognition/TTS language; follows the server's language message
 };
 
 const TTS_START_TIMEOUT_MS = 1800;   // utterance never began (iOS blocks synth without a gesture)
@@ -272,7 +285,7 @@ function scheduleListen(ms){
 function agentSpeak(text){
   // Never leave the microphone open over the synthesizer (WebKit loses the mic).
   if(sim.listening) stopListening();
-  speak(text);
+  speak(text, sim.lang);
 }
 
 // ---- speech recognition ----------------------------------------------------
@@ -303,7 +316,7 @@ function startListening(auto){
   let r;
   try{ r = new SR(); }catch(e){ sim.lastError = String(e && e.name || e); setStatus('음성인식을 시작하지 못했어요'); return; }
   sim.rec = r;
-  r.lang = 'ko-KR';
+  r.lang = sim.lang;
   r.interimResults = true;
   r.continuous = false;
   r.maxAlternatives = 1;
@@ -428,6 +441,17 @@ setInterval(() => {
   }
 }, 3000);
 
+const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function setText(sel, text){ const el = $(sel); if(el) el.textContent = text; }
+function setHTML(sel, html){ const el = $(sel); if(el) el.innerHTML = html; }
+
+function renderMaskPatterns(patterns){
+  const el = $('#maskPatterns'); if(!el) return;
+  if(!patterns || !patterns.length){ el.innerHTML = ''; return; }
+  el.innerHTML = '<div style="font-size:12px;color:var(--muted);margin-bottom:4px">마스킹 전/후 (안전 패턴)</div>' +
+    patterns.map(p => `<div style="font-size:12px;margin-top:3px"><span style="color:var(--muted)">${esc(p.label||p.kind)}</span> <code style="color:#ffcf8b">${esc(p.pattern)}</code> → <code style="color:#9fe6cf">${esc(p.token)}</code></div>`).join('');
+}
+
 function renderTurn(t){
   const v = $('#verdicts'); v.innerHTML = '';
   if(!t.verdicts || !t.verdicts.length){
@@ -441,6 +465,15 @@ function renderTurn(t){
       v.appendChild(c);
     });
   }
+  const detail = (t.verdicts || []).map(x =>
+    `<div style="margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#0e1530">
+       <div style="font-size:13px;font-weight:600">${esc(x.label || '')}</div>
+       ${x.basis ? `<div style="font-size:12px;color:var(--muted);margin-top:3px">${esc(x.basis)}</div>` : ''}
+       ${x.action ? `<div style="font-size:12px;color:#bfe9d8;margin-top:3px">→ ${esc(x.action)}</div>` : ''}
+       ${(x.citations||[]).length ? `<div style="font-size:11.5px;color:#9fe6cf;margin-top:3px">${esc(x.citations.join(' · '))}</div>` : ''}
+     </div>`).join('');
+  setHTML('#verdictDetail', detail);
+
   const f = t.facts || {};
   const rows = [
     ['금액', f.effective_total ? f.effective_total.toLocaleString() + '원' : '-'],
@@ -452,6 +485,12 @@ function renderTurn(t){
   $('#facts').innerHTML = rows.map(([k,val]) => `<div>${k}</div><div>${val}</div>`).join('');
   const cites = (t.citations||[]).map(c => `<span class="chip cite">${c}</span>`).join('');
   $('#cites').innerHTML = cites ? '<div style="font-size:12px;color:var(--muted)">근거 조문</div>' + cites : '';
+  const llm = t.llm || {};
+  setText('#modeBadge', (t.mode === 'hybrid')
+    ? ('LLM + Rule Hybrid' + (llm.model ? ' · ' + llm.model : '') + ' · streaming')
+    : 'Rule engine');
+  setText('#firstToken', '—');
+  setText('#llmFirstToken', '—');
 }
 
 $('#start').onclick = () => {
@@ -464,6 +503,7 @@ $('#start').onclick = () => {
     started = true;
     $('#start').disabled = true; $('#mic').disabled = false; $('#hangup').disabled = false;
     $('#text').disabled = false; $('#send').disabled = false;
+    if($('#langToggle')) $('#langToggle').disabled = false;
     $('#dot').classList.add('on'); setStatus('통화 중');
   };
   ws.onmessage = ev => {
@@ -473,6 +513,7 @@ $('#start').onclick = () => {
     } else if(m.kind === 'user'){
       addBubble(m.text, 'user');
       if(m.masked && m.masked.length){ maskCount += m.masked.length; $('#masked').textContent = maskCount + '건 (' + m.masked.map(x=>x.kind).join(', ') + ')'; }
+      renderMaskPatterns(m.patterns);
     } else if(m.kind === 'token'){
       // The answer arrives as several token frames.  Collect them into one
       // bubble and speak the whole answer once — the old code called speak()
@@ -493,10 +534,18 @@ $('#start').onclick = () => {
     } else if(m.kind === 'turn'){
       renderTurn(m);
       if(m.summary){ window.__lastSummary = m.summary; }
+    } else if(m.kind === 'delivery'){
+      setText('#firstToken', m.first_token_ms != null ? m.first_token_ms + ' ms' : '—');
+      setText('#llmFirstToken', m.llm_first_token_ms != null ? m.llm_first_token_ms + ' ms' : '—');
+      setText('#modeBadge', m.model_used
+        ? ('LLM + Rule Hybrid' + (m.model ? ' · ' + m.model : '') + ' · streaming')
+        : 'Rule engine (deterministic fallback)');
     } else if(m.kind === 'end'){
       addBubble('통화가 종료되었습니다.' + (m.handoff ? ' (handoff: ' + m.handoff + ')' : ''), 'meta');
       setStatus('종료'); hangupUI();
     } else if(m.kind === 'language'){
+      sim.lang = m.tts || sim.lang;
+      if($('#langToggle')) $('#langToggle').textContent = sim.lang.startsWith('en') ? '🌐 EN' : '🌐 KO';
       addBubble('언어 전환: ' + m.tts, 'meta');
     }
   };
@@ -512,6 +561,7 @@ function hangupUI(){
   stopSpeaking();
   setMic('idle');
   $('#start').disabled = false; $('#mic').disabled = true; $('#hangup').disabled = true;
+  if($('#langToggle')) $('#langToggle').disabled = true;
   $('#text').disabled = true; $('#send').disabled = true;
   $('#dot').classList.remove('on');
 }
@@ -550,12 +600,21 @@ $('#mic').onclick = () => {
   startListening(false);
 };
 
+// Recognition / TTS language toggle for English-speaking judges.  The server's
+// language message also flips this automatically when the caller writes English.
+if($('#langToggle')) $('#langToggle').onclick = () => {
+  sim.lang = sim.lang.startsWith('en') ? 'ko-KR' : 'en-US';
+  const b = $('#langToggle');
+  if(b) b.textContent = sim.lang.startsWith('en') ? '🌐 EN' : '🌐 KO';
+  if(sim.listening) stopListening();
+};
+
 // Small diagnostics hook (used by the browser checks; costs nothing at runtime).
 window.__simState = () => ({
   started, callEnded, autoListen: sim.autoListen, listening: sim.listening,
   speaking: sim.ttsActive, recStarts: sim.recStarts, sends: sim.sends,
   error: sim.lastError, mic: $('#mic').dataset.state || 'idle',
-  status: $('#status').textContent,
+  status: $('#status').textContent, lang: sim.lang,
 });
 </script>
 </body>

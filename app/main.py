@@ -179,6 +179,9 @@ async def get_stats() -> Dict[str, Any]:
             "knowledge": {"statutes": 7, "articles": len(agent.index.articles),
                           "source": "국가법령정보센터 원문 (kofiu_legal_db.json)"},
             "llm_enabled": agent.llm.available,
+            "llm": {**agent.llm.info(),
+                    "model_turns": stats.model_turns,
+                    "hybrid": agent.llm.available},
             "speech": {"vertical": settings.vertical_speech,
                        "breath_ms": settings.vertical_breath_ms,
                        "ssml": speech.supports_ssml(settings.tts_provider),
@@ -389,6 +392,9 @@ async def simulator_ws(ws: WebSocket) -> None:
             "summary": turn.summary,
             "needs": turn.needs,
             "model_used": turn.model_used,
+            "language": session.state.language,
+            "mode": "hybrid" if agent.llm.available else "rule",
+            "llm": agent.llm.info(),
         })
         await ws.send_json({"kind": "turn", **turn_meta})
 
@@ -404,8 +410,11 @@ async def simulator_ws(ws: WebSocket) -> None:
                 text = str(data.get("text", ""))
                 masked = privacy.mask(text)
                 await ws.send_json({"kind": "user", "text": masked.text,
-                                    "masked": [f.as_dict() for f in masked.findings]})
+                                    "masked": [f.as_dict() for f in masked.findings],
+                                    "patterns": privacy.mask_previews(masked.findings)})
                 await session.handle({"type": "prompt", "voicePrompt": text, "last": True})
+                await ws.send_json({"kind": "delivery", **session.last_delivery,
+                                    "llm": agent.llm.info()})
             elif kind == "dtmf":
                 await session.handle({"type": "dtmf", "digit": str(data.get("digit", ""))})
             elif kind == "interrupt":

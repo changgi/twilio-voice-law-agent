@@ -9,6 +9,7 @@
     --bg:#080b12; --panel:#0e1420; --panel2:#121a28; --line:#1e2a3d;
     --ink:#e8eef9; --muted:#8ea0bb; --dim:#5c6d88;
     --accent:#4fd1c5; --accent2:#7dd3fc; --warn:#f6ad55; --bad:#f56565; --ok:#68d391;
+    --hybrid:#a78bfa;
   }
   *{box-sizing:border-box}
   html,body{height:100%}
@@ -17,13 +18,18 @@
     color:var(--ink);font-family:'Noto Sans CJK KR','Noto Sans KR',Pretendard,'Malgun Gothic',sans-serif;
     font-size:16px;-webkit-font-smoothing:antialiased;
   }
-  .wrap{height:100vh;display:flex;flex-direction:column;padding:22px 28px 16px}
-  header{display:flex;align-items:center;gap:18px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+  .wrap{height:100vh;display:flex;flex-direction:column;padding:20px 28px 14px}
+  header{display:flex;align-items:center;gap:16px;padding-bottom:12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
   .mark{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#2b6cb0);
     display:grid;place-items:center;font-weight:700;font-size:19px;color:#04121c}
   .titles h1{margin:0;font-size:20px;letter-spacing:-.2px}
   .titles p{margin:2px 0 0;color:var(--muted);font-size:12.5px;letter-spacing:.2px}
   .spacer{flex:1}
+  .mode{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);
+    border:1px solid var(--line);border-radius:999px;padding:6px 13px;background:var(--panel)}
+  .mode b{color:var(--hybrid);font-weight:600}
+  .mode.rule b{color:var(--accent2)}
+  .langchip{font-size:11.5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
   .live{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--muted);
     border:1px solid var(--line);border-radius:999px;padding:7px 14px;background:var(--panel)}
   .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
@@ -31,62 +37,80 @@
   .live.idle .dot{background:var(--warn)}
   @keyframes pulse{70%{box-shadow:0 0 0 9px rgba(245,101,101,0)}100%{box-shadow:0 0 0 0 rgba(245,101,101,0)}}
   .timers{display:flex;gap:22px;align-items:baseline}
-  .timer{font-variant-numeric:tabular-nums;font-size:26px;font-weight:600;letter-spacing:.5px}
+  .timer{font-variant-numeric:tabular-nums;font-size:24px;font-weight:600;letter-spacing:.5px}
   .timer small{font-size:11px;color:var(--dim);font-weight:400;margin-left:6px;letter-spacing:0}
-  main{flex:1;display:grid;grid-template-columns:1.32fr 1fr;gap:18px;padding-top:16px;min-height:0}
+  main{flex:1;display:grid;grid-template-columns:1.28fr 1fr;gap:16px;padding-top:14px;min-height:0}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;min-height:0;display:flex;flex-direction:column}
-  .card h2{margin:0;padding:13px 18px;font-size:12px;letter-spacing:1.4px;color:var(--muted);
+  .card h2{margin:0;padding:11px 16px;font-size:12px;letter-spacing:1.2px;color:var(--muted);
     text-transform:uppercase;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+  .card h2 .en{font-size:10.5px;letter-spacing:.4px;color:var(--dim);text-transform:none}
   .card h2 .n{margin-left:auto;color:var(--dim);letter-spacing:0;text-transform:none;font-size:11.5px}
   /* transcript */
-  #feed{flex:1;overflow:hidden;padding:16px 18px;display:flex;flex-direction:column;gap:12px;justify-content:flex-start}
+  #feed{flex:1;overflow:hidden;padding:14px 16px;display:flex;flex-direction:column;gap:10px;justify-content:flex-start}
   .row{display:flex;flex-direction:column;gap:4px;animation:in .28s ease-out}
   @keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
   .who{font-size:11.5px;letter-spacing:.4px;color:var(--dim)}
-  .bubble{padding:11px 14px;border-radius:12px;line-height:1.55;font-size:16.5px;max-width:96%}
+  .bubble{padding:10px 13px;border-radius:12px;line-height:1.5;font-size:15.5px;max-width:96%}
   .caller{align-items:flex-end;text-align:left}
   .caller .who{color:var(--accent2)}
   .caller .bubble{background:#10243a;border:1px solid #1d3d5c}
   .agent .who{color:var(--accent)}
   .agent .bubble{background:#0d1b1c;border:1px solid #17403c}
-  .sys{align-items:center;text-align:center;color:var(--dim);font-size:12.5px;letter-spacing:.3px}
-  .chip{display:inline-block;margin-left:8px;font-size:11px;padding:1px 7px;border-radius:999px;
+  .agent.streaming .bubble{border-style:dashed}
+  .sys{align-items:center;text-align:center;color:var(--dim);font-size:12px;letter-spacing:.3px}
+  .chip{display:inline-block;margin-left:6px;font-size:10.5px;padding:1px 6px;border-radius:999px;
     background:#241a13;color:var(--warn);border:1px solid #4a2f18;vertical-align:middle}
+  .chip.hy{background:#1b1530;color:#c4b5fd;border-color:#3c2f63}
   /* judgement */
-  .jbody{flex:1;overflow:hidden;padding:14px 18px;display:flex;flex-direction:column;gap:12px}
-  .intent{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--muted)}
-  .pill{padding:3px 10px;border-radius:999px;background:#12202f;border:1px solid var(--line);
-    color:var(--accent2);font-size:12px;letter-spacing:.3px}
-  .verdicts{display:flex;flex-direction:column;gap:9px}
-  .v{border-radius:11px;padding:11px 13px;border:1px solid var(--line);background:var(--panel2)}
+  .jbody{flex:1;overflow:auto;padding:12px 16px;display:flex;flex-direction:column;gap:10px}
+  .intent{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);flex-wrap:wrap}
+  .pill{padding:3px 9px;border-radius:999px;background:#12202f;border:1px solid var(--line);
+    color:var(--accent2);font-size:11.5px;letter-spacing:.3px}
+  .pill.hy{color:#c4b5fd;border-color:#3c2f63;background:#17122a}
+  .pill.warn{color:#ffcf8b;border-color:#5a4526}
+  .verdicts{display:flex;flex-direction:column;gap:8px}
+  .v{border-radius:11px;padding:10px 12px;border:1px solid var(--line);background:var(--panel2)}
   .v .top{display:flex;align-items:center;gap:8px}
-  .v .name{font-size:15.5px;font-weight:600}
-  .v .lvl{margin-left:auto;font-size:10.5px;letter-spacing:.8px;padding:2px 8px;border-radius:6px}
+  .v .name{font-size:15px;font-weight:600}
+  .v .lvl{margin-left:auto;font-size:10px;letter-spacing:.8px;padding:2px 7px;border-radius:6px}
   .v.report{border-color:#5a2b2b;background:#1a1114}
   .v.report .lvl{background:#3a1d1d;color:#ff9b9b}
   .v.review{border-color:#5a4526;background:#1a1611}
   .v.review .lvl{background:#3a2e19;color:#ffcf8b}
   .v.guidance .lvl{background:#152a34;color:#9fd8f0}
-  .v .law{font-size:12px;color:var(--muted);margin-top:5px;line-height:1.45}
-  .facts{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-  .fact{background:#0b1220;border:1px solid var(--line);border-radius:9px;padding:8px 11px}
-  .fact .k{font-size:10.5px;letter-spacing:.7px;color:var(--dim);text-transform:uppercase}
-  .fact .v2{font-size:14.5px;margin-top:3px;font-variant-numeric:tabular-nums}
-  .hold{border:1px solid #6b4a1f;background:linear-gradient(90deg,#241a10,#1a1512);border-radius:11px;padding:10px 13px}
+  .v .law{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.45}
+  .v .act{font-size:12.5px;color:#bfe9d8;margin-top:4px;line-height:1.4}
+  .facts{display:grid;grid-template-columns:repeat(2,1fr);gap:7px}
+  .fact{background:#0b1220;border:1px solid var(--line);border-radius:9px;padding:7px 10px}
+  .fact .k{font-size:10px;letter-spacing:.7px;color:var(--dim);text-transform:uppercase}
+  .fact .v2{font-size:14px;margin-top:2px;font-variant-numeric:tabular-nums}
+  .hold{border:1px solid #6b4a1f;background:linear-gradient(90deg,#241a10,#1a1512);border-radius:11px;padding:9px 12px}
   .hold .holdtag{font-size:12px;letter-spacing:.8px;color:#f6c177;font-weight:600}
   .hold .holdtext{font-size:12.5px;color:#c9b391;margin-top:4px;line-height:1.45}
-  .cites{display:flex;flex-wrap:wrap;gap:7px}
-  .cite{font-size:12px;padding:4px 9px;border-radius:7px;background:#0d241f;border:1px solid #1d4a3f;color:#9fe6cf}
-  /* privacy footer */
-  footer{display:flex;gap:10px;align-items:center;margin-top:14px}
-  .meter{flex:1;display:flex;gap:10px}
-  .m{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:9px 13px;display:flex;align-items:baseline;gap:9px}
-  .m .k{font-size:10.5px;letter-spacing:.8px;color:var(--dim);text-transform:uppercase}
-  .m .num{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;margin-left:auto}
-  .m.zero .num{color:var(--ok)}
-  .empty{color:var(--dim);font-size:13.5px;line-height:1.6}
+  .cites{display:flex;flex-wrap:wrap;gap:6px}
+  .cite{font-size:11.5px;padding:3px 8px;border-radius:7px;background:#0d241f;border:1px solid #1d4a3f;color:#9fe6cf}
+  /* masking before/after */
+  .maskbox{border:1px solid var(--line);border-radius:11px;padding:9px 11px;background:#0b1220}
+  .maskbox .mh{font-size:11px;letter-spacing:.8px;color:var(--muted);display:flex;gap:8px;align-items:center}
+  .maskbox .mh .en{color:var(--dim);font-size:10px;letter-spacing:.3px}
+  .masks{display:flex;flex-direction:column;gap:6px;margin-top:7px}
+  .maskrow{display:flex;align-items:center;gap:8px;font-size:12px;flex-wrap:wrap}
+  .mkind{min-width:74px;color:var(--muted)}
+  .maskrow code{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;padding:2px 6px;border-radius:5px}
+  .maskrow .before{background:#241a13;color:#f6c177;border:1px solid #4a2f18}
+  .maskrow .arrow{color:var(--dim)}
+  .maskrow .after{background:#0d241f;color:#9fe6cf;border:1px solid #1d4a3f}
+  .empty{color:var(--dim);font-size:13px;line-height:1.55}
   .empty b{color:var(--muted);font-weight:600}
   .badge-src{font-size:11px;color:var(--dim);white-space:nowrap}
+  /* privacy footer */
+  footer{display:flex;gap:9px;align-items:center;margin-top:12px}
+  .meter{flex:1;display:flex;gap:9px}
+  .m{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:8px 12px;display:flex;align-items:baseline;gap:8px}
+  .m .k{font-size:10px;letter-spacing:.7px;color:var(--dim);text-transform:uppercase}
+  .m .num{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;margin-left:auto}
+  .m.zero .num{color:var(--ok)}
+  .m small{font-size:10px;color:var(--dim);margin-left:6px}
 </style>
 </head>
 <body>
@@ -95,9 +119,11 @@
     <div class="mark">話</div>
     <div class="titles">
       <h1>통화 감독관 · Voice AML Desk</h1>
-      <p>실시간 판정 데스크 — 걸려온 통화의 판정·근거 조문·무보관 카운터</p>
+      <p>실시간 판정 데스크 — 걸려온 통화의 판정·근거 조문·마스킹 전/후·무보관 카운터</p>
     </div>
     <div class="spacer"></div>
+    <div class="mode rule" id="modeBadge"><b>Rule engine</b><span id="modeDetail">LLM off</span></div>
+    <div class="langchip" id="langChip">ko-KR</div>
     <div class="timers">
       <div class="timer" id="elapsed">00:00<small>통화 시간</small></div>
     </div>
@@ -106,7 +132,7 @@
 
   <main>
     <section class="card">
-      <h2>통화 <span class="n" id="callId">—</span></h2>
+      <h2>통화 <span class="en">Transcript</span> <span class="n" id="callId">—</span></h2>
       <div id="feed">
         <div class="empty" id="hint">
           <b>+1 650-252-2401</b> 로 걸려온 통화를 기다립니다.<br>
@@ -116,11 +142,12 @@
     </section>
 
     <section class="card">
-      <h2>판정 <span class="n" id="rules">법령 7 · 조문 45</span></h2>
+      <h2>판정 <span class="en">Judgement &amp; cited articles</span> <span class="n" id="rules">법령 7 · 조문 45</span></h2>
       <div class="jbody">
         <div class="intent" id="intentRow">
           <span class="pill" id="intent">intent —</span>
-          <span id="latency"></span>
+          <span class="pill" id="modePill">mode —</span>
+          <span id="latency">first_token_ms —</span>
         </div>
         <div class="hold" id="hold" style="display:none">
           <div class="holdtag">판단 보류 · 사람에게 인계</div>
@@ -131,6 +158,13 @@
         </div>
         <div class="facts" id="facts"></div>
         <div class="cites" id="cites"></div>
+
+        <div class="maskbox" id="maskBox">
+          <div class="mh">실시간 마스킹 전/후 <span class="en">masking · before → after (safe pattern only)</span></div>
+          <div class="masks" id="masks">
+            <div class="empty">아직 가릴 개인정보가 없습니다. 계좌·전화번호가 나오면 패턴만 남기고 즉시 가립니다.</div>
+          </div>
+        </div>
         <div class="badge-src">근거: 국가법령정보센터 원문 · 특정금융정보법 · 가상자산이용자보호법 · 외국환거래법</div>
       </div>
     </section>
@@ -138,9 +172,11 @@
 
   <footer>
     <div class="meter">
-      <div class="m"><span class="k">raw_chars_stored</span><span class="num" id="stored">0</span></div>
+      <div class="m zero"><span class="k">raw_chars_stored</span><span class="num" id="stored">0</span></div>
       <div class="m"><span class="k">가린 개인정보</span><span class="num" id="masked">0</span></div>
       <div class="m"><span class="k">turns</span><span class="num" id="turns">0</span></div>
+      <div class="m"><span class="k">first_token_ms</span><span class="num" id="ftoken">—</span></div>
+      <div class="m"><span class="k">llm_first_token_ms</span><span class="num" id="llmftoken">—</span></div>
       <div class="m"><span class="k">응답 p50</span><span class="num" id="p50">—</span></div>
     </div>
   </footer>
@@ -153,13 +189,19 @@ const verdictsEl = document.getElementById('verdicts');
 const factsEl = document.getElementById('facts');
 const citesEl = document.getElementById('cites');
 const intentEl = document.getElementById('intent');
+const modePill = document.getElementById('modePill');
 const latencyEl = document.getElementById('latency');
 const badge = document.getElementById('liveBadge');
 const liveText = document.getElementById('liveText');
 const elapsedEl = document.getElementById('elapsed');
 const callIdEl = document.getElementById('callId');
+const masksEl = document.getElementById('masks');
+const modeBadge = document.getElementById('modeBadge');
+const modeDetail = document.getElementById('modeDetail');
+const langChip = document.getElementById('langChip');
 
 let startedAt = null, ended = false, timer = null;
+let streamRow = null, streamText = '';
 const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 
 function tick(){
@@ -169,12 +211,15 @@ function tick(){
 }
 
 function push(node){
-  hint && hint.remove();
+  if (hint && hint.parentNode) hint.remove();
   feed.appendChild(node);
-  while (feed.children.length > 9) feed.removeChild(feed.firstChild);
+  while (feed.children.length > 10) feed.removeChild(feed.firstChild);
 }
 
+function scrollFeed(){ feed.scrollTop = feed.scrollHeight; }
+
 function addCaller(text, masked){
+  streamRow = null; streamText = '';
   const row = document.createElement('div');
   row.className = 'row caller';
   const chips = (masked || []).map(k => `<span class="chip">${esc(k)} 가림</span>`).join('');
@@ -183,10 +228,25 @@ function addCaller(text, masked){
 }
 
 function addAgent(segments){
+  streamRow = null; streamText = '';
   const row = document.createElement('div');
   row.className = 'row agent';
   row.innerHTML = `<div class="who">통화 감독관</div><div class="bubble">${segments.map(esc).join('<br>')}</div>`;
   push(row);
+}
+
+function streamDelta(text){
+  if (!streamRow){
+    const row = document.createElement('div');
+    row.className = 'row agent streaming';
+    row.innerHTML = `<div class="who">통화 감독관 · <span class="chip hy">LLM streaming</span></div><div class="bubble"></div>`;
+    push(row);
+    streamRow = row;
+    streamText = '';
+  }
+  streamText = streamText ? streamText + ' ' + text : text;
+  streamRow.querySelector('.bubble').textContent = streamText;
+  scrollFeed();
 }
 
 function addSys(text){
@@ -198,16 +258,35 @@ function addSys(text){
 
 const LVL = {report:'보고 의무', review:'검토 필요', guidance:'안내'};
 
+function renderPatterns(patterns){
+  if (!patterns || !patterns.length) return;
+  masksEl.innerHTML = patterns.map(p => `
+    <div class="maskrow">
+      <span class="mkind">${esc(p.label || p.kind)}</span>
+      <code class="before" title="원문이 아닌 안전 패턴">${esc(p.pattern)}</code>
+      <span class="arrow">→</span>
+      <code class="after">${esc(p.token)}</code>
+    </div>`).join('');
+}
+
 function renderVerdict(e){
   intentEl.textContent = 'intent · ' + (e.intent || '—');
   document.getElementById('hold').style.display = (e.intent === 'hold') ? 'block' : 'none';
-  latencyEl.textContent = e.answer_ms != null ? `판정 ${e.answer_ms} ms` : '';
+  const mode = e.mode || 'rule';
+  modePill.textContent = mode === 'hybrid' ? ('hybrid · ' + (e.model || 'LLM')) : 'rule engine';
+  modePill.className = 'pill' + (mode === 'hybrid' ? ' hy' : '');
+  if (e.answer_ms != null) latencyEl.textContent = `answer ${e.answer_ms} ms · first_token_ms —`;
+
+  const titleOf = {};
+  (e.citation_detail || []).forEach(c => { titleOf[c.citation] = c.title || ''; });
+
   const vs = e.verdicts || [];
   verdictsEl.innerHTML = vs.length ? vs.map(v => {
-    const law = (v.citations || []).join(' · ');
+    const law = (v.citations || []).map(c => c + (titleOf[c] ? ' (' + titleOf[c] + ')' : '')).join(' · ');
     return `<div class="v ${esc(v.level)}">
       <div class="top"><span class="name">${esc(v.label)}</span><span class="lvl">${esc(LVL[v.level] || v.level)}</span></div>
       <div class="law">${esc(law)}${v.basis ? ' — ' + esc(v.basis) : ''}</div>
+      ${v.action ? `<div class="act">→ ${esc(v.action)}</div>` : ''}
     </div>`;
   }).join('') : '<div class="empty">이번 턴에는 보고 의무가 없습니다.</div>';
 
@@ -229,7 +308,16 @@ function renderVerdict(e){
   factsEl.innerHTML = rows.map(([k,v]) => `<div class="fact"><div class="k">${esc(k)}</div><div class="v2">${esc(v)}</div></div>`).join('');
 
   const cites = e.citations || [];
-  citesEl.innerHTML = cites.map(c => `<span class="cite">${esc(c)}</span>`).join('');
+  citesEl.innerHTML = cites.map(c => `<span class="cite">${esc(c)}${titleOf[c] ? ' · ' + esc(titleOf[c]) : ''}</span>`).join('');
+}
+
+function setModeFromStats(d){
+  if (!d || !d.llm) return;
+  const on = !!d.llm.available;
+  modeBadge.className = 'mode' + (on ? '' : ' rule');
+  modeBadge.innerHTML = on
+    ? `<b>LLM + Rule Hybrid</b><span id="modeDetail">${esc(d.llm.provider || '')} · ${esc(d.llm.model || '')} · streaming</span>`
+    : `<b>Rule engine</b><span id="modeDetail">LLM ${d.llm.enabled ? 'enabled (key missing)' : 'off'} · template fallback</span>`;
 }
 
 function handle(ev){
@@ -242,16 +330,47 @@ function handle(ev){
     startedAt = Date.now(); ended = false;
     feed.innerHTML = ''; verdictsEl.innerHTML = '<div class="empty">판정 대기 중…</div>';
     factsEl.innerHTML = ''; citesEl.innerHTML = '';
+    streamRow = null; streamText = '';
+    try { masksEl.innerHTML = '<div class="empty">아직 가릴 개인정보가 없습니다. 계좌·전화번호가 나오면 패턴만 남기고 즉시 가립니다.</div>'; } catch(e){}
     badge.className = 'live on'; liveText.textContent = '통화 중';
     callIdEl.textContent = (ev.call_sid || '').slice(0, 12);
+    langChip.textContent = ev.language || 'ko-KR';
+    if (ev.llm){
+      modeBadge.className = 'mode' + (ev.llm.available ? '' : ' rule');
+      modeBadge.innerHTML = ev.llm.available
+        ? `<b>LLM + Rule Hybrid</b><span>${esc(ev.llm.provider || '')} · ${esc(ev.llm.model || '')} · streaming</span>`
+        : `<b>Rule engine</b><span>LLM ${ev.llm.enabled ? 'enabled (key missing)' : 'off'}</span>`;
+    }
     addSys('통화 연결됨 · ' + (ev.channel === 'pstn' ? 'PSTN 전화선' : ev.channel || 'pstn'));
     clearInterval(timer); timer = setInterval(tick, 500); tick();
   } else if (ev.kind === 'caller'){
     addCaller(ev.text, ev.masked);
+    renderPatterns(ev.patterns);
+    if (ev.language) langChip.textContent = ev.language;
   } else if (ev.kind === 'verdict'){
     renderVerdict(ev);
+  } else if (ev.kind === 'llm'){
+    latencyEl.textContent = `LLM streaming · ${ev.model || ''} · llm_first_token_ms ${ev.llm_first_token_ms ?? '—'}`;
+    if (ev.llm_first_token_ms != null) document.getElementById('llmftoken').textContent = ev.llm_first_token_ms + ' ms';
+  } else if (ev.kind === 'latency'){
+    if (ev.first_token_ms != null){
+      document.getElementById('ftoken').textContent = ev.first_token_ms + ' ms';
+      latencyEl.textContent = `first_token_ms ${ev.first_token_ms} ms` + (ev.llm_first_token_ms != null ? ` · llm ${ev.llm_first_token_ms} ms` : '');
+    }
+  } else if (ev.kind === 'speech_delta'){
+    streamDelta(ev.text || '');
   } else if (ev.kind === 'speech'){
-    addAgent(ev.segments || []);
+    const segs = ev.segments || [];
+    if (streamRow){
+      streamRow.classList.remove('streaming');
+      streamRow.querySelector('.bubble').innerHTML = segs.map(esc).join('<br>');
+      streamRow = null; streamText = '';
+    } else {
+      addAgent(segs);
+    }
+    if (ev.first_token_ms != null) document.getElementById('ftoken').textContent = ev.first_token_ms + ' ms';
+    if (ev.llm_first_token_ms != null) document.getElementById('llmftoken').textContent = ev.llm_first_token_ms + ' ms';
+    if (ev.model_used) latencyEl.textContent = `hybrid · first_token_ms ${ev.first_token_ms ?? '—'} ms · llm ${ev.llm_first_token_ms ?? '—'} ms`;
   } else if (ev.kind === 'dtmf'){
     addSys('키패드 ' + ev.digit + ' 입력');
   } else if (ev.kind === 'interrupt'){
@@ -284,6 +403,7 @@ async function counters(){
     document.getElementById('turns').textContent = d.stats.turns;
     document.getElementById('p50').textContent = d.stats.first_token_ms_p50 == null ? '—' : d.stats.first_token_ms_p50 + ' ms';
     document.getElementById('rules').textContent = '법령 ' + d.knowledge.statutes + ' · 조문 ' + d.knowledge.articles;
+    setModeFromStats(d);
   }catch(e){}
 }
 counters(); setInterval(counters, 2000);

@@ -102,11 +102,11 @@ answer instead of a wall of Korean.
 
 ### Accomplishments
 
-* 214 automated tests: protocol validation, TwiML escaping, signature check, PII masking
-  matrix, amount parsing, every rule, off-topic abstention, LLM citation guard, and two
-  end-to-end conversations over a real WebSocket (including reconnect and handoff),
-  plus the two live-call regressions — a threshold question must not be summed into the
-  transaction, and a virtual-asset cash-out is not a cash report.
+* 265 automated tests: protocol validation, TwiML escaping, signature check, PII masking
+  matrix, amount parsing, every rule, off-topic abstention, LLM streaming guard (an invented
+  citation or number is rejected), deterministic fallback on provider failure, follow-up
+  context answers, English/US comparison, and end-to-end conversations over a real
+  WebSocket (including reconnect and handoff).
 * A browser simulator (`/simulator`) that runs the same brain, so the demo and the
   judges' review do not depend on a phone number being free at that moment.
 * Zero-retention by construction: `/stats` exposes `raw_chars_stored: 0` and a count of
@@ -125,6 +125,46 @@ allowed to use.
 * A spoken STR draft at the end of the call, emailed to the compliance mailbox.
 * More statutes (자본시장법, 보험업법) and a diff view when 시행령 amounts change.
 
+## Hybrid upgrade (2026-12-18) — Devpost About 에 추가한 절
+
+> ## Hybrid upgrade (Dec 18): code decides, the LLM streams the wording
+>
+> The first version kept the model off during the demo. The Twilio criteria also ask how
+> well an AI model is integrated into the voice conversation — so the line now runs as a
+> hybrid: the deterministic engine still decides every amount, deadline and article, and a
+> live LLM streams the spoken wording of that decided draft, sentence by sentence.
+>
+> - **Grounded by construction.** The model receives only the decided facts, the draft
+>   and the allowed citations. Every streamed sentence is checked before it reaches the
+>   TTS: an article outside the allowed set, or a number that is not in the draft, is
+>   never spoken and the stream stops. If no valid sentence arrives, the deterministic
+>   template is spoken instead. The provider is bounded by a 6-second timeout.
+> - **Real streaming, measured.** The first validated sentence goes to ConversationRelay
+>   as soon as its full stop arrives, while the rest is still generating. `/stats` and the
+>   desk show `first_token_ms` (first spoken token) and `llm_first_token_ms` (provider
+>   time-to-first-token).
+> - **Follow-ups keep the context.** "그럼 보고는 언제까지 해야 하나요?" ("So when do I have
+>   to report?") used to fall below the retrieval threshold and answer "that isn't in the
+>   statutes I hold." Questions about the case on the table — deadline, where to file,
+>   how, the penalty — are now answered from the case state (CTR: 30 days from the
+>   transaction date, Article 4-2; STR: without delay, Article 4; filing goes to KoFIU;
+>   Article 17 penalties), with the LLM phrasing that answer.
+> - **English judges hear the comparison directly.** An English caller switches TTS/STT
+>   mid-call and the verdict is given beside the U.S. thresholds a FinCEN-literate
+>   reviewer already knows: CTR vs the FinCEN CTR at $10,000 in cash (Korea: KRW 10
+>   million, about $7,000), STR vs SAR (no minimum amount, reasonable ground), CDD/EDD
+>   vs KYC and enhanced due diligence. "What is a CTR?" or "tell me about SAR" gets a
+>   plain glossary answer, and Korean returns the line to Korean automatically.
+> - **The live judgement desk (`/desk`)** now shows the masking before/after as a safe
+>   pattern only (`***-***-****** → [계좌번호]`), each verdict with its article title,
+>   basis and action, the hybrid/rule mode, and `first_token_ms`. The simulator's side
+>   panel shows the same.
+>
+> The suite is now 265 automated tests plus 14 simulator client scenarios (up from 214).
+> The new tests pin the stream guard (an invented article or number is rejected), the
+> deterministic fallback when the provider fails, the language switch in both
+> directions, the follow-up answers, and the desk's safe mask patterns.
+
 ---
 
 ## 국문 요약 (포트폴리오·SNS용)
@@ -134,7 +174,7 @@ allowed to use.
 > 되물어 채운 뒤 고액현금거래(CTR)·의심거래보고(STR)·고객확인(CDD/EDD) 해당 여부를 결정론
 > 규칙으로 계산하고, 근거 조문(특정금융정보법 제4조의2 등)을 그대로 인용합니다. 지식베이스에
 > 없는 질문은 지어내지 않고 기권하며, 통화 중 나온 계좌·주민번호·전화번호는 즉시 마스킹되고
-> 원문은 저장되지 않습니다. 214개 자동 테스트·브라우저 시뮬레이터·실시간 판정 데스크 포함.
+> 원문은 저장되지 않습니다. 265개 자동 테스트·브라우저 시뮬레이터·실시간 판정 데스크 포함.
 
 ---
 

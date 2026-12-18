@@ -109,6 +109,10 @@ def test_simulator_three_turns_in_a_row_all_answer(client):
                 if msg["last"]:
                     break
             assert "".join(tokens).strip(), f"turn {i}: empty answer"
+            # the per-turn delivery stats follow the last token
+            delivery = ws.receive_json()
+            assert delivery["kind"] == "delivery", f"turn {i}: unexpected {delivery['kind']}"
+            assert delivery["first_token_ms"] is not None
             # Frames keep their separating space (strip_breaks used to eat it and
             # two sentences arrived glued as "…대상입니다.현금 등…").
             joined = "".join(tokens)

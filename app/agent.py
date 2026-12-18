@@ -14,7 +14,8 @@ from typing import Dict, List, Optional, Sequence
 
 from . import rules
 from .config import AgentProfile, Settings
-from .llm import LLMClient
+from .llm import (FOLLOWUP_DEADLINE, FOLLOWUP_HOW, FOLLOWUP_MEANING, FOLLOWUP_PENALTY,
+                  FOLLOWUP_WHERE, LLMClient)
 from .retrieval import Hit, LegalIndex, get_index
 from .speech import won_words
 
@@ -73,6 +74,60 @@ VERDICT_EN = {
 
 EN_FALLBACK = ("I can help with suspicious-transaction judgement and reporting duties "
                "under seven Korean financial statutes. Could you describe the transaction?")
+
+# One-line bridges to the U.S. regime a FinCEN-literate judge already knows.
+# They are explanation only — the threshold and the article always come from
+# the Korean rule engine.
+US_COMPARE = {
+    "CTR": ("For comparison, the U.S. FinCEN CTR starts at 10,000 dollars in cash, "
+            "while Korea's CTR threshold is 10 million won, about 7,000 dollars."),
+    "STR": ("A Korean STR is the counterpart of a U.S. SAR: no minimum amount, "
+            "filed when there is a reasonable ground."),
+    "CDD": ("Korean CDD mirrors U.S. KYC: identity and beneficial-owner checks."),
+    "EDD": ("EDD mirrors U.S. enhanced due diligence: verify purpose and source of funds."),
+}
+US_COMPARE_BRIEF = (
+    "How this compares with the U.S.: a FinCEN CTR is 10,000 dollars in cash, while "
+    "Korea's CTR is 10 million won, about 7,000 dollars. A Korean STR works like a U.S. "
+    "SAR: no threshold, filed on reasonable suspicion. CDD mirrors KYC, and EDD mirrors "
+    "enhanced due diligence."
+)
+
+TERM_GLOSSARY_EN = {
+    "CTR": ("CTR is the Cash Transaction Report, Korea's large cash reporting duty: cash of "
+            "KRW 10 million or more for one customer in one business day, filed within 30 days. "
+            "It is Korea's counterpart of the U.S. FinCEN CTR at 10,000 dollars."),
+    "STR": ("STR is the Suspicious Transaction Report, Korea's counterpart of a U.S. SAR. "
+            "There is no minimum amount — a reasonable ground to suspect illicit funds is enough, "
+            "and it is filed without delay."),
+    "CDD": ("CDD is Customer Due Diligence, the Korean counterpart of U.S. KYC: identity and "
+            "beneficial-owner checks for a new account or a large one-off transaction."),
+    "EDD": ("EDD is Enhanced Due Diligence: when the beneficial owner is doubtful or risk is "
+            "high, verify the purpose and source of funds."),
+    "TRAVEL": ("The Travel Rule requires sender and recipient names and account numbers to be "
+               "passed to the receiving institution for wire transfers above the delegated amount."),
+}
+TERM_GLOSSARY_KO = {
+    "CTR": ("CTR은 고액현금거래 보고입니다. 같은 고객, 1거래일 기준 현금 등 1천만 원 이상이면 "
+            "대상이고 거래일부터 30일 이내에 보고합니다. 미국 FinCEN의 CTR이 현금 1만 달러가 "
+            "기준인 것과 대응합니다."),
+    "STR": ("STR은 의심거래보고입니다. 금액 기준이 없고, 불법재산이라는 합당한 근거가 있으면 "
+            "지체 없이 보고합니다. 미국의 SAR에 대응합니다."),
+    "CDD": ("CDD는 고객확인 의무입니다. 계좌를 새로 열거나 1천만 원 이상 일회성 거래를 할 때 "
+            "신원과 실소유자를 확인합니다. 미국의 KYC에 대응합니다."),
+    "EDD": ("EDD는 강화된 고객확인입니다. 실소유자 의심이나 고위험 사유가 있으면 "
+            "거래목적과 자금원천까지 확인합니다."),
+    "TRAVEL": ("전신송금 정보 제공, 이른바 트래블룰은 500만 원 범위에서 대통령령이 정한 금액 "
+               "이상의 전신송금 때 송금인과 수취인의 성명·계좌번호를 수취 금융회사에 "
+               "제공하는 의무입니다."),
+}
+_TERM_PATTERNS = (
+    ("CTR", ("ctr", "cash transaction report", "고액현금거래")),
+    ("STR", ("str", "suspicious transaction report", "의심거래보고")),
+    ("CDD", ("cdd", "customer due diligence", "고객확인")),
+    ("EDD", ("edd", "enhanced due diligence", "강화된 고객확인")),
+    ("TRAVEL", ("travel rule", "트래블룰", "전신송금")),
+)
 
 # Short English glosses for the articles a judge is most likely to ask about.
 # The Korean text stays the source of truth; these are one-line paraphrases.
@@ -164,6 +219,13 @@ class Turn:
     needs: List[str] = field(default_factory=list)
     model_used: bool = False
     notice: str = ""
+    # Hybrid streaming: when the LLM layer is active, ``stream`` is an async
+    # iterator of validated sentences from the model and ``stream_tail`` holds
+    # the deterministic segments (the DTMF menu) that follow it.  ``segments``
+    # always keeps the full deterministic answer as the fallback.
+    stream: Optional[object] = None
+    stream_meta: Dict[str, object] = field(default_factory=dict)
+    stream_tail: List[str] = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -219,6 +281,11 @@ _PRIVACY = ("남나요", "남나", "남는", "남습니까", "남기나", "저�
             "녹음", "녹취", "기록되", "기록에 남", "privacy", "stored", "store", "recording",
             "recorded", "keep my")
 _YES = ("네", "예", "응", "맞아", "맞습니다", "그래", "좋아", "해줘", "yes", "yeah", "sure", "ok")
+# A short stand-alone yes ("네", "예, 들려주세요").  Substring matching let
+# "CTR이 뭐예요?" or "처벌은 뭐예요?" count as "예" and answered them with the
+# call summary.
+_YES_BARE = ("네", "네네", "예", "예예", "응", "맞아", "맞아요", "맞습니다", "그래", "좋아",
+             "해줘", "yes", "yeah", "sure", "ok", "okay")
 _NO = ("아니", "아뇨", "아니요", "괜찮", "됐어", "no", "nope")
 # "네, 듣고 있어요" is the caller keeping the line open, not a request for the
 # summary — on the second live call it came back as an abstention.
@@ -310,8 +377,23 @@ class ComplianceAgent:
         text = (masked_text or "").strip()
         state.remember(text)
 
-        if text and is_english(text) and not re.search(r"[가-힣]", text):
-            state.language = "en-US"
+        # The call language follows the caller: English in -> English out, and
+        # Korean back in switches the line back (it used to stay English for
+        # the rest of the call after a single English sentence).
+        previous_language = state.language
+        base_language = self.settings.language or "ko-KR"
+        if text:
+            hangul = bool(re.search(r"[가-힣]", text))
+            if is_english(text) and not hangul:
+                state.language = "en-US"
+            elif hangul:
+                state.language = base_language
+        turn = await self._route(state, text)
+        if state.language != previous_language:
+            turn.language = state.language
+        return turn
+
+    async def _route(self, state: CallState, text: str) -> Turn:
         lang = state.language
 
         if self._is(text, _END):
@@ -367,14 +449,32 @@ class ComplianceAgent:
         if self._is(text, _ACK) and len(re.sub(r"\s+", "", text)) <= 20:
             return self._ack_turn(state)
 
-        if self._is(text, _YES) and state.offered_summary \
-                and len(re.sub(r"\s+", "", text)) <= 8:
+        bare = re.sub(r"[^0-9a-z가-힣]", "", text.lower())
+        if state.offered_summary and len(bare) <= 10 and any(
+                bare == w or bare.startswith(w) for w in _YES_BARE):
             return self._summary_turn(state)
         if self._is(text, _NO) and state.offered_summary:
             state.offered_summary = False
             return Turn(["알겠습니다. 다른 거래가 있으면 말씀해 주세요."], intent="decline")
 
-        return self._law_question(state, text)
+        # A follow-up about the case on the table ("그럼 보고는 언제까지 해야
+        # 하나요?", "어디에 보고해요?") used to reach the article index, score
+        # below threshold and apologise that it had never heard of the topic.
+        # It is answered from the case state instead — deterministically, and
+        # then streamed through the LLM phrasing layer when one is enabled.
+        term = self._term_answer(state, text)
+        if term is not None:
+            await self._maybe_polish(term, state.facts, state.verdicts, state)
+            return term
+        if self.index.best(text, self.settings.retrieve_threshold) is None:
+            followup = self._followup_answer(state, text)
+            if followup is not None:
+                await self._maybe_polish(followup, state.facts, state.verdicts, state)
+                return followup
+
+        turn = self._law_question(state, text)
+        await self._maybe_polish(turn, state.facts, state.verdicts, state)
+        return turn
 
     # -- intent helpers -------------------------------------------------
     @staticmethod
@@ -496,6 +596,155 @@ class ComplianceAgent:
         return Turn(["네, 말씀하세요. 거래 금액과 방법을 들려주시면 바로 판단해 드리겠습니다."],
                     intent="ack")
 
+    def _term_answer(self, state: CallState, text: str) -> Optional[Turn]:
+        """"What is CTR?" / "STR이 뭐예요?" — terms and the U.S. counterpart."""
+        en = state.language.startswith("en")
+        flat = re.sub(r"\s+", "", text.lower())
+        low = text.lower()
+        asks_meaning = any(w.replace(" ", "").lower() in flat for w in FOLLOWUP_MEANING)
+        if not asks_meaning:
+            return None
+        found: List[str] = []
+        for code, words in _TERM_PATTERNS:
+            for word in words:
+                if word.isascii():
+                    if re.search(r"(?<![a-z])" + re.escape(word) + r"(?![a-z])", low):
+                        found.append(code)
+                        break
+                elif word.replace(" ", "") in flat:
+                    found.append(code)
+                    break
+        sar = bool(re.search(r"\bsar\b", low))
+        if sar and "STR" not in found:
+            found.insert(0, "STR")
+        if not found:
+            return None
+        found = list(dict.fromkeys(found))[:2]
+        glossary = TERM_GLOSSARY_EN if en else TERM_GLOSSARY_KO
+        segs = [glossary[code] for code in found if code in glossary]
+        if sar:
+            segs.insert(0, "You mean a SAR — the Korean counterpart is the STR." if en else
+                        "미국식 SAR에 해당하는 것이 국내 의심거래보고입니다.")
+        cites = []
+        cite_map = {"CTR": "특정금융정보법 제4조의2", "STR": "특정금융정보법 제4조",
+                    "CDD": "특정금융정보법 제5조의2", "EDD": "특정금융정보법 제5조의2",
+                    "TRAVEL": "특정금융정보법 제5조의3"}
+        for code in found:
+            c = cite_map.get(code)
+            if c and c not in cites:
+                cites.append(c)
+        return Turn(segs, intent="glossary", citations=cites)
+
+    def _followup_answer(self, state: CallState, text: str) -> Optional[Turn]:
+        """A question about the case already on the table, answered from its state.
+
+        After a CTR verdict "그럼 보고는 언제까지 해야 하나요?" scored below the
+        article index threshold and came back as "I have not heard of that."  The
+        deadline, where and how a report goes in, and the penalty are fixed by the
+        verdicts already decided — so they are answered from them.
+        """
+        verdicts = state.verdicts
+        if not verdicts and not state.last_citation:
+            return None
+        en = state.language.startswith("en")
+        flat = re.sub(r"\s+", "", text.lower())
+
+        def asks(words: Sequence[str]) -> bool:
+            return any(w.replace(" ", "").lower() in flat for w in words)
+
+        is_deadline = asks(FOLLOWUP_DEADLINE)
+        is_where = asks(FOLLOWUP_WHERE)
+        is_how = asks(FOLLOWUP_HOW)
+        is_penalty = asks(FOLLOWUP_PENALTY)
+        if not (is_deadline or is_where or is_how or is_penalty):
+            return None
+        if not verdicts:
+            art = self.index.get(state.last_citation or "")
+            if art is None:
+                return None
+            return self._answer_from_hit(state, Hit(art, 0.0))
+
+        ctr = next((v for v in verdicts if v.code in ("CTR", "CTR_SPLIT")), None)
+        strv = next((v for v in verdicts if v.code == "STR"), None)
+        top = verdicts[0]
+
+        if is_deadline:
+            cites: List[str] = []
+            segs: List[str] = []
+            if en:
+                if ctr:
+                    segs.append("The CTR is due within 30 days of the transaction date.")
+                    segs.append(f"Basis: {citation_en(ctr.citations[0])}.")
+                    cites.append(ctr.citations[0])
+                if strv:
+                    segs.append("The STR has no fixed number of days: once there is a reasonable "
+                                "ground, file it without delay.")
+                    segs.append(f"Basis: {citation_en(strv.citations[0])}.")
+                    cites.append(strv.citations[0])
+                if not segs:
+                    segs = [top.action]
+                    if top.citations:
+                        segs.append(f"Basis: {citation_en(top.citations[0])}.")
+                        cites = list(top.citations)
+                return Turn(segs, intent="followup", citations=cites)
+            if ctr:
+                segs.append("고액현금거래 보고 기한은 거래일부터 30일 이내입니다.")
+                segs.append(f"근거는 {self._cite(ctr, with_title=True)} 조항입니다.")
+                cites.append(ctr.citations[0])
+            if strv:
+                segs.append("의심거래보고는 금액 기준 없이, 합당한 근거가 있으면 지체 없이 보고합니다.")
+                segs.append(f"근거는 {self._cite(strv, with_title=True)} 조항입니다.")
+                cites.append(strv.citations[0])
+            if not segs:
+                segs = [top.action]
+                if top.citations:
+                    segs.append(f"근거는 {self._cite(top, with_title=True)} 조항입니다.")
+                    cites = list(top.citations)
+            return Turn(segs, intent="followup", citations=cites)
+
+        if is_where:
+            cites = list(top.citations[:1])
+            if en:
+                segs = ["Both the CTR and the STR are filed with the Korea Financial Intelligence Unit, KoFIU.",
+                        "In practice you draft the ground in writing, get compliance sign-off, then submit it."]
+                if cites:
+                    segs.append(f"Basis: {citation_en(cites[0])}.")
+            else:
+                segs = ["고액현금거래보고와 의심거래보고는 금융정보분석원, FIU로 제출합니다.",
+                        "실무에서는 의심 근거를 문장으로 정리해 준법감시인 승인을 받은 뒤 제출합니다."]
+                if cites:
+                    segs.append(f"근거는 {self._cite(top, with_title=True)} 조항입니다.")
+            return Turn(segs, intent="followup", citations=cites)
+
+        if is_penalty:
+            cites = ["특정금융정보법 제17조"]
+            if en:
+                segs = ["Under Article 17 of the Specific Financial Information Act, a false CTR or STR "
+                        "carries up to one year of imprisonment or a fine of up to 10 million won.",
+                        "Operating an unregistered virtual-asset business carries a heavier penalty."]
+            else:
+                segs = ["특정금융정보법 제17조에 따르면, STR·CTR 거짓 보고나 STR 비밀 누설은 "
+                        "1년 이하 징역 또는 1천만 원 이하 벌금입니다.",
+                        "미신고 가상자산 영업은 5년 이하 징역 또는 5천만 원 이하 벌금으로 더 무겁습니다."]
+            return Turn(segs, intent="followup", citations=cites)
+
+        # how / what do I need — the action lines the verdicts already carry
+        cites = [c for v in verdicts[:2] for c in v.citations][:2]
+        if en:
+            segs = []
+            for v in verdicts[:2]:
+                label, basis, action = VERDICT_EN.get(v.code, (v.label, v.basis, v.action))
+                segs.append(action)
+                if v.citations:
+                    segs.append(f"Basis: {citation_en(v.citations[0])}.")
+            return Turn(segs or [top.action], intent="followup", citations=cites)
+        segs = []
+        for v in verdicts[:2]:
+            segs.append(v.action)
+            if v.citations:
+                segs.append(f"근거는 {self._cite(v, with_title=True)} 조항입니다.")
+        return Turn(segs or [top.action], intent="followup", citations=cites)
+
     def _law_question(self, state: CallState, text: str) -> Turn:
         hit = self.index.best(text, self.settings.retrieve_threshold)
         if hit is None:
@@ -558,7 +807,7 @@ class ComplianceAgent:
         segments.append(self._menu(state.language, short=True, turn=state.turns - 1))
         turn = Turn(segments, intent="case", citations=state.citations, summary=summary,
                     facts=merged.as_dict(), verdicts=[v.as_dict() for v in verdicts])
-        await self._maybe_polish(turn, merged, verdicts)
+        await self._maybe_polish(turn, merged, verdicts, state)
         return turn
 
     def _cite(self, verdict: rules.Verdict, with_title: bool = False) -> str:
@@ -620,6 +869,12 @@ class ComplianceAgent:
                 label2, basis2, _ = VERDICT_EN.get(second.code, (second.label, second.basis, second.action))
                 segments.append(f"Also, {label2.lower()}. {basis2}")
             segments.append(action)
+            # A judge who knows FinCEN's thresholds hears how the Korean rule
+            # lines up with what they already use.
+            compare_code = top.code if top.code in US_COMPARE else (
+                verdicts[1].code if len(verdicts) > 1 and verdicts[1].code in US_COMPARE else None)
+            if compare_code:
+                segments.append(US_COMPARE[compare_code])
             return segments
 
         subject = _case_subject(facts)
@@ -684,6 +939,7 @@ class ComplianceAgent:
             elif facts.reference_amounts:
                 segments.append("That figure is the cash-reporting threshold, not your transaction. "
                                 "Tell me the amount you handled and I will judge it.")
+            segments.append(US_COMPARE_BRIEF)
             segments.append(self._menu(state.language, short=True))
             return Turn(segments, intent="reference", citations=citations,
                         facts=state.facts.as_dict(), verdicts=[v.as_dict() for v in state.verdicts])
@@ -761,23 +1017,45 @@ class ComplianceAgent:
         return Turn([intro, text], intent="summary", summary=text)
 
     async def _maybe_polish(self, turn: Turn, facts: rules.Facts,
-                            verdicts: List[rules.Verdict]) -> None:
-        """Optionally let the model rephrase — never to add content."""
+                            verdicts: List[rules.Verdict],
+                            state: Optional[CallState] = None) -> None:
+        """Hand the deterministic draft to the model as a grounding-only stream.
+
+        The rule engine has already decided everything.  The model only
+        rephrases the draft sentence by sentence, and each sentence is checked
+        against the allowed citations and numbers before it can be spoken
+        (:meth:`app.llm.LLMClient.stream_polish`).  If the provider fails
+        before the first sentence the session keeps ``turn.segments`` — the
+        deterministic answer is always the fallback.
+        """
         if not self.llm.available:
             return
+        content = list(turn.segments)
+        menu_segment = None
         # The DTMF menu stays out of the model's draft: it is a keypad
         # instruction, and every variant of it names 1번 and 3번.
-        draft = " ".join(s for s in turn.segments if not ("1번" in s and "3번" in s))
-        allowed = [c for v in verdicts for c in v.citations]
-        result = await self.llm.polish(
-            facts=", ".join(filter(None, [facts.describe(),
-                                          "; ".join(v.label for v in verdicts)])),
-            draft=draft,
-            allowed_citations=allowed,
+        if content and ("1번" in content[-1] and "3번" in content[-1]):
+            menu_segment = content[-1]
+            content = content[:-1]
+        draft = " ".join(s for s in content if s and s.strip()).strip()
+        if not draft:
+            return
+        allowed = list(dict.fromkeys(
+            [c for v in (verdicts or []) for c in v.citations]
+            + list(turn.citations or (getattr(state, "citations", None) or []))
+        ))
+        lang = (state.language if state is not None else (turn.language or "ko-KR"))
+        if (lang or "").startswith("en"):
+            allowed = allowed + [citation_en(c) for c in allowed]
+        fact_text = ", ".join(filter(None, [
+            facts.describe() if facts is not None else "",
+            "; ".join(v.label for v in (verdicts or [])),
+        ]))
+        turn.stream = self.llm.stream_polish(
+            facts=fact_text, draft=draft, allowed_citations=allowed, lang=lang,
+            meta=turn.stream_meta,
         )
-        if result.used_model:
-            turn.segments = [result.text] + turn.segments[-1:]
-            turn.model_used = True
+        turn.stream_tail = [menu_segment] if menu_segment else []
 
 
 # ---------------------------------------------------------------------------

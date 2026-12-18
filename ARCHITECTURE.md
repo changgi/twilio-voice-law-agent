@@ -41,9 +41,12 @@ the judge's phone. Password-protected (`X-Trigger-Password`).
 ### Browser simulator
 
 `/simulator/ws` reuses the same `CallSession`/`ComplianceAgent` with a tiny JSON
-protocol (`user` / `token` / `turn` / `dtmf` / `end`). It exists so the demo can
-be recorded and reviewed **without** a phone number, and so the same code path
-can be exercised in CI.
+protocol (`user` / `token` / `turn` / `delivery` / `dtmf` / `end` / `language`).
+It exists so the demo can be recorded and reviewed **without** a phone number,
+and so the same code path can be exercised in CI.  The `turn` message carries
+the verdicts, citations and hybrid mode; the `delivery` message that follows
+the last token carries `first_token_ms`, `llm_first_token_ms`, `model_used` and
+whether the deterministic fallback spoke.
 
 ## 2. Message protocol
 
@@ -87,12 +90,17 @@ cannot silently start sending invalid frames.
 
 Audio path: Twilio STT → `prompt` → our reply → Twilio TTS.
 
-* No network hop to an LLM by default: the rule engine and BM25 index answer in
-  **~1ms** on this machine (see `scripts/demo_call.py` output).
+* With the LLM layer off, the rule engine and BM25 index answer in **~1ms** on
+  this machine (see `scripts/demo_call.py` output).
 * Tokens are streamed as soon as they are computed; `/stats` reports
   `first_token_ms_p50/p95` measured inside the session.
-* With `LLM_ENABLED=true`, the model call is bounded (`LLM_TIMEOUT_S`, default 6s)
-  and falls back to the template on timeout — a slow model can never silence the
+* With `LLM_ENABLED=true` (hybrid), the model streams the rephrasing sentence by
+  sentence (`llm.stream_polish`) and each validated sentence is sent to TTS as
+  soon as its final punctuation arrives.  The first spoken frame therefore
+  measures LLM time-to-first-token + one short sentence; the desk shows both
+  `first_token_ms` (first token frame) and `llm_first_token_ms` (provider TTFT).
+  The call is bounded by `LLM_TIMEOUT_S` (default 6s): a slow or failing provider
+  falls back to the deterministic template, so a model can never silence the
   agent.
 
 ## 5. Judgment boundaries
@@ -101,11 +109,20 @@ Audio path: Twilio STT → `prompt` → our reply → Twilio TTS.
   text (`CTR_THRESHOLD = 10,000,000` with the delegation note).
 * `retrieval.best(query, threshold)` — returns `None` below threshold; the agent
   then says it does not know. Off-topic questions are in the test suite.
-* `llm.polish()` — receives **facts + draft + allowed citations**; rejects output
-  that contains a citation not in the allowed set, that is too long, or that is
-  empty. Rejection is recorded (`model_used=false`) and the draft is spoken.
+* `llm.stream_polish()` — receives **facts + draft + allowed citations**, and
+  yields the model's sentences one at a time.  Every sentence is checked before
+  it is spoken: a citation outside the allowed set (Korean `제N조` or English
+  `Article N`), a number that is not in the draft (`numeric_tokens`, Korean
+  numeral amounts included), or an over-long sentence stops the stream and is
+  never spoken.  If nothing was spoken yet the deterministic template takes over
+  (`mode: rule`); the old `llm.polish()` whole-text path is kept for tests.
+* Follow-ups (`agent._followup_answer`) — "when is it due?", "where do I report?",
+  "what is the penalty?" are answered from the case state (`state.verdicts`):
+  CTR 30 days · STR without delay · FIU filing · Article 17 penalties.  A
+  question that names a new topic still goes to BM25 first.
 * `privacy.PrivacyLedger` — counts masked items by kind, counts blocked outbound
-  leaks, and asserts `raw_chars_stored == 0`.
+  leaks, and asserts `raw_chars_stored == 0`.  The desk gets only the safe
+  masking *shape* (`***-***-****** → [계좌번호]`), never the digits.
 
 ## 6. Data
 

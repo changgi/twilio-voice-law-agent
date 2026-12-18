@@ -19,7 +19,8 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 | 사용 API | Twilio ConversationRelay (WebSocket), TwiML `<Connect><ConversationRelay>` |
 | 언어 | 한국어 우선, 영어 통화 자동 전환 |
 | 지식 근거 | 7개 법령 · 45개 조문 (국가법령정보센터 원문) |
-| 테스트 | `pytest` **214 항목 전부 통과** |
+| 테스트 | `pytest` **265 항목 전부 통과** (+ 시뮬레이터 클라이언트 하네스 14 시나리오) |
+| 판정 구조 | **하이브리드** — 판정·조문·마스킹·금액은 결정론 코드, 자연어 응대는 LLM 문장 스트리밍(장애 시 템플릿 폴백) |
 
 ---
 
@@ -71,6 +72,20 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 
 ---
 
+## 1.5 하이브리드(코드 판정 + LLM 스트리밍)
+
+LLM API 키(`GEMINI_API_KEY` · `OPENAI_API_KEY` · `ANTHROPIC_API_KEY` 중 하나, 환경변수 또는 Render Secret File)를 넣고 `LLM_ENABLED=true`로 두면 **하이브리드**로 동작합니다.
+
+- **코드가 하는 일(절대 양보 없음)** — 금액·기한·법령 판정(`rules.py`), 조문 검색(`retrieval.py`), 개인정보 마스킹(`privacy.py`)은 그대로 결정론 코드입니다. 모델은 판정에 관여하지 않습니다.
+- **LLM이 하는 일** — 이미 결정된 판정 초안을 "말투만" 바꿔 **문장 단위로 스트리밍**합니다. 모델이 첫 문장을 끝내는 순간 그 문장이 바로 TTS로 나갑니다(`/stats`의 `first_token_ms`, `/desk`의 `llm_first_token_ms`).
+- **문장 가드** — 스트리밍되는 모든 문장은 발화 직전에 검사합니다. 허용 조문 집합 밖의 조문(`제9조` 등)이나, 초안에 없는 숫자·금액(`15일` 등)이 들어오면 그 문장은 버리고 스트림을 멈춥니다. 첫 문장 전에 실패하면 **결정론 템플릿 전체가 폴백**으로 나갑니다.
+- **문맥 유지** — "그럼 보고는 언제까지 해야 하나요?"·"어디에 보고해요?"·"처벌은 뭐예요?" 같은 후속 질문은 사건 상태(`state.verdicts`·`state.last_citation`)에서 답합니다. BM25 임계 미달로 "범위 밖"으로 튀던 문제를 결정론 경로에서부터 해결하고, LLM 모드에서는 같은 초안을 자연스럽게 다듬습니다.
+- **영어 심사위원** — 영어 발화면 `Turn.language=en-US`를 보내 TTS/STT를 바꾸고(한국어로 돌아오면 자동 복귀), CTR ↔ FinCEN CTR($10,000)·STR ↔ SAR 대응을 사례 답변에 바로 붙입니다. "What is a CTR?" 같은 용어 질문은 용어집(`glossary`)으로 답합니다.
+- **실시간 관제 데스크(`/desk`)** — 발신자 발화의 마스킹 전/후(안전 패턴만: `***-***-****** → [계좌번호]`), 판정 카드(근거·조문명·조치), `first_token_ms`·`llm_first_token_ms`, LLM/하이브리드 모드가 턴마다 실시간으로 뜹니다. 시뮬레이터 옆 패널에도 같은 정보가 표시됩니다.
+- **키가 없어도 동작합니다** — `LLM_ENABLED=false`거나 키가 없으면 기존 결정론 템플릿 경로로 그대로 동작하며, `/stats`의 `llm.available`이 `false`로 표시됩니다.
+
+---
+
 ## 2. 빠르게 실행
 
 ```bash
@@ -103,7 +118,7 @@ pytest -q                                        # 90 passed
 | `ENABLE_TEST_RECORDING` | 아니오 | **테스트 통화 1건용 임시 스위치** — `true`면 `/twiml`이 `<Connect>` 앞에 `<Start><Recording channels="dual">`를 넣어 통화를 Twilio에 녹음하고(인사말·개인정보 답변이 녹음 사실을 알림), 상태 콜백은 `/recording-status`로 받습니다. 기본 `false` |
 | `TTS_VOICE` | 아니오 | 기본 `ko-KR-Wavenet-A` (Twilio 지원 보이스로 교체) |
 | `RETRIEVE_THRESHOLD` | 아니오 | 기권 임계(기본 12.0) |
-| `LLM_ENABLED` / `LLM_PROVIDER` / `LLM_MODEL` | 아니오 | 켜면 표현만 다듬음(기본 꺼짐) |
+| `LLM_ENABLED` / `LLM_PROVIDER` / `LLM_MODEL` | 아니오 | 켜면 하이브리드: 판정은 코드, 자연어 응대는 LLM 문장 스트리밍(기본 꺼짐). 키는 `GEMINI_API_KEY`·`OPENAI_API_KEY`·`ANTHROPIC_API_KEY` 환경변수 또는 `$SECRETS_DIR`의 같은 이름 파일 |
 
 전체 목록은 `.env.example`.
 
@@ -117,7 +132,7 @@ pytest -q                                        # 90 passed
 | `retrieval.py` | 한글 n-gram BM25 + 도메인 동의어 + 조문 인용 부스트 | 형태소 분석기 없이도 "쪼개기"→분할·제4조의2 처럼 **말로 하는 표현**을 조문으로 잇는다 |
 | `privacy.py` | 발화·응답 양방향 마스킹, 누출 차단 카운터 | 개인정보가 규칙 엔진·모델·로그에 닿지 않게 한다 |
 | `agent.py` | 의도·슬롯·문장 렌더링(한/영) | 전화에서 이해되는 **짧은 문장**과 되묻기 |
-| `llm.py` (선택) | 사실 문장을 말투만 다듬음 | 모델이 조문을 새로 만들면 **폐기**하고 템플릿으로 되돌린다 |
+| `llm.py` (선택) | 판정 초안을 **문장 단위로 스트리밍** 재표현. 조문·숫자 가드 통과분만 발화 | 모델이 조문·숫자를 새로 만들면 그 문장은 **폐기**하고 템플릿으로 폴백한다 |
 | `session.py` | 토큰 스트리밍·끼어들기·침묵·재연결·DTMF | "기술 데모"가 아니라 **전화 품질** |
 | `speech.py` | 금액 한글 수사 · 세로 발화(쉼) · 끝맺음 | 한 줄로 흘리지 않고 어절마다 눌러 읽기 |
 
@@ -164,7 +179,7 @@ app/
   outbound.py      아웃바운드 발신(심사자 트리거)
   static/          index.html · simulator.html
 data/kofiu_legal_db.json
-tests/             229 항목
+tests/             265 항목 (+ simulator_client_harness.mjs 14 시나리오)
 scripts/           demo_call.py · screenshot_simulator.py · make_architecture.py
 docs/              architecture.png · simulator.png
 ```

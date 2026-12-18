@@ -80,6 +80,12 @@ class CallSession:
         # Optional observer for the live judgement desk.  Receives masked text
         # only; nothing is persisted (see app/live.py).
         self.on_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None
+        # Per-turn delivery facts for the simulator / desk panels.
+        self._turn_first_token_ms: Optional[float] = None
+        self._turn_llm_ttft_ms: Optional[float] = None
+        self._turn_model_used: bool = False
+        self._turn_llm_sentences: int = 0
+        self.last_delivery: Dict[str, Any] = {}
 
     async def _emit(self, kind: str, **data: Any) -> None:
         if self.on_event is None:
@@ -109,7 +115,8 @@ class CallSession:
         self.state.recording = recording.active(self.settings.test_recording_enabled)
         await self._emit("call_started", tenant=tenant or "default",
                          channel=self.custom_parameters.get("channel", "pstn"),
-                         recording=self.state.recording)
+                         recording=self.state.recording,
+                         llm=self.agent.llm.info() if hasattr(self.agent.llm, "info") else {})
 
     async def handle(self, msg: Dict[str, object]) -> None:
         kind = msg.get("type")
@@ -143,7 +150,12 @@ class CallSession:
 
         await self._emit("caller", text=masked.text,
                          masked=[f.kind for f in masked.findings],
+                         patterns=privacy.mask_previews(masked.findings),
                          chars=len(masked.text))
+        self._turn_first_token_ms = None
+        self._turn_llm_ttft_ms = None
+        self._turn_model_used = False
+        self._turn_llm_sentences = 0
 
         started = time.perf_counter()
         turn = await self.agent.respond(self.state, masked.text)
@@ -155,16 +167,24 @@ class CallSession:
                 amount_words.append(speech.won_words(int(amount)))
             except (TypeError, ValueError):
                 continue
+        citation_detail = []
+        for citation in (turn.citations or []):
+            article = self.agent.index.get(citation) if hasattr(self.agent, "index") else None
+            citation_detail.append({"citation": citation,
+                                    "title": article.title if article is not None else ""})
         await self._emit(
             "verdict",
             intent=turn.intent,
             answer_ms=answer_ms,
             verdicts=[v if isinstance(v, dict) else v.as_dict() for v in turn.verdicts],
             citations=list(turn.citations or []),
+            citation_detail=citation_detail,
             facts=facts,
             amount_words=amount_words,
             handoff=bool(turn.handoff),
             close=bool(turn.close),
+            model=turn.stream_meta.get("model") if turn.stream is not None else None,
+            mode="hybrid" if turn.stream is not None else "rule",
         )
         if turn.intent == "unknown":
             self.stats.abstains += 1
@@ -183,6 +203,8 @@ class CallSession:
                                               transcription_language=turn.language))
         if notice:
             turn.segments = [notice] + turn.segments
+            if turn.stream is not None:
+                turn.stream = _with_prefix(notice, turn.stream)
         if turn.summary:
             # keep the summary for the DTMF menu but never speak it in full here
             self.state.summary_requested = False
@@ -235,11 +257,55 @@ class CallSession:
     # -- outbound speech -------------------------------------------------
     async def _speak(self, turn: Turn, started: float, *, restart_silence: bool = True) -> None:
         self._stop_speaking.clear()
+        self._turn_first_token_ms = None
+        self._turn_llm_ttft_ms = None
+        self._turn_model_used = False
+        self._turn_llm_sentences = 0
+        if turn.stream is not None:
+            # Hybrid streaming: the model's validated sentences are spoken as
+            # they arrive; the deterministic template stays the fallback.
+            self._speech = asyncio.create_task(self._stream_llm(turn, started))
+            try:
+                await self._speech
+            except asyncio.CancelledError:
+                if self._stop_speaking.is_set():
+                    return
+                raise
+            self.last_delivery = {
+                "intent": turn.intent,
+                "model_used": self._turn_model_used,
+                "mode": "hybrid" if self._turn_model_used else "rule",
+                "first_token_ms": self._turn_first_token_ms,
+                "llm_first_token_ms": self._turn_llm_ttft_ms,
+                "sentences": self._turn_llm_sentences,
+                "model": turn.stream_meta.get("model") if self._turn_model_used else None,
+            }
+            if self._turn_model_used:
+                self.stats.model_turns += 1
+            if restart_silence and not self.closed:
+                self._start_silence()
+            return
+        await self._speak_deterministic(turn, started)
+        self.last_delivery = {
+            "intent": turn.intent,
+            "model_used": False,
+            "mode": "rule",
+            "first_token_ms": self._turn_first_token_ms,
+            "llm_first_token_ms": None,
+            "sentences": 0,
+            "model": None,
+        }
+        if restart_silence and not self.closed:
+            self._start_silence()
+
+    async def _speak_deterministic(self, turn: Turn, started: float,
+                                   segments: Optional[List[str]] = None) -> None:
         # Everything spoken leaves through here, so this is where display text
         # becomes speech text: "2,700만 원" -> "이천칠백만 원".  A TTS engine
         # reads the digit groups (and the comma) wrong often enough that a
         # caller heard the threshold 1천만원 come back as "10,000만원".
-        segments = [speech.normalize_for_speech(s) for s in turn.segments if s and s.strip()]
+        raw_segments = list(turn.segments if segments is None else segments)
+        segments = [speech.normalize_for_speech(s) for s in raw_segments if s and s.strip()]
         if not segments:
             self._last_spoken = []
             return
@@ -257,8 +323,10 @@ class CallSession:
         await self._emit("speech", segments=[speech.strip_breaks(s) for s in segments],
                          intent=turn.intent,
                          chars=sum(speech.spoken_chars(s) for s in segments),
-                         breaths=sum(speech.breath_count(s) for s in segments))
-        self._speech = asyncio.create_task(self._stream(segments, started))
+                         breaths=sum(speech.breath_count(s) for s in segments),
+                         model_used=False, first_token_ms=None,
+                         llm_first_token_ms=None, mode="rule")
+        self._speech = asyncio.create_task(self._stream(segments, started, turn.intent))
         try:
             await self._speech
         except asyncio.CancelledError:
@@ -268,12 +336,112 @@ class CallSession:
             if self._stop_speaking.is_set():
                 return
             raise
-        # The silence watcher that called _speak (a prompt or the goodbye) arms
-        # its own successor.  Letting it run here cancelled the calling task —
-        # itself — at the next await, so the goodbye's end frame and closed
-        # flag were lost whenever the playout wait actually slept.
-        if restart_silence and not self.closed:
-            self._start_silence()
+
+    async def _stream_llm(self, turn: Turn, started: float) -> None:
+        """Speak the LLM sentence stream frame by frame as it arrives."""
+        spoken: List[str] = []
+        model_sentences = 0
+        llm_announced = False
+        ssml = speech.supports_ssml(self.settings.tts_provider)
+
+        async def deliver(text: str, *, last: bool) -> bool:
+            seg = speech.normalize_for_speech((text or "").strip())
+            if not seg:
+                return True
+            seg = speech.close_sentence(seg)
+            if self.settings.vertical_speech:
+                seg = speech.verticalize(seg, ssml=ssml,
+                                         breath_ms=self.settings.vertical_breath_ms)
+            spoken.append(seg)
+            await self._emit("speech_delta", text=speech.strip_breaks(seg),
+                             intent=turn.intent, index=len(spoken) - 1,
+                             model_used=self._turn_model_used)
+            chunks = _chunks(seg)
+            for ci, chunk in enumerate(chunks):
+                if self._stop_speaking.is_set():
+                    return False
+                safe, blocked = self.ledger.scrub_outbound(chunk)
+                if blocked:
+                    # Nothing personal may be spoken back, even if a template
+                    # once contained it.
+                    safe = "개인정보는 가려서 안내합니다."
+                is_last = last and ci == len(chunks) - 1
+                try:
+                    await self.send(protocol.text(safe + " ", last=is_last))
+                except Exception:
+                    return False
+                if self._turn_first_token_ms is None:
+                    ms = round((time.perf_counter() - started) * 1000, 1)
+                    self._turn_first_token_ms = ms
+                    self.stats.add_latency(ms)
+                    await self._emit("latency", first_token_ms=ms, intent=turn.intent,
+                                     llm_first_token_ms=self._turn_llm_ttft_ms,
+                                     model_used=self._turn_model_used)
+                # A tiny gap keeps TTS natural without adding audible latency
+                # after the first token.
+                await asyncio.sleep(0.01)
+            return True
+
+        try:
+            async for sentence in turn.stream:
+                if self._stop_speaking.is_set():
+                    break
+                if not sentence or not sentence.strip():
+                    continue
+                meta = turn.stream_meta or {}
+                if not llm_announced and meta.get("llm_first_token_ms") is not None:
+                    llm_announced = True
+                    self._turn_model_used = True
+                    turn.model_used = True
+                    self._turn_llm_ttft_ms = float(meta["llm_first_token_ms"])
+                    await self._emit("llm", model=meta.get("model"),
+                                     provider=meta.get("provider"), streaming=True,
+                                     intent=turn.intent,
+                                     llm_first_token_ms=self._turn_llm_ttft_ms,
+                                     mode="hybrid")
+                if llm_announced:
+                    model_sentences += 1
+                if not await deliver(sentence, last=False):
+                    break
+        except Exception:
+            pass
+
+        self._turn_llm_sentences = model_sentences
+        if not self._turn_model_used:
+            # No usable model sentence arrived before the first frame: speak
+            # the deterministic answer (minus any prefix already delivered).
+            remaining = list(turn.segments)
+            if spoken and remaining and speech.strip_breaks(remaining[0]) == speech.strip_breaks(spoken[0]):
+                remaining = remaining[1:]
+            await self._speak_deterministic(turn, started, segments=remaining)
+            return
+
+        tail = [t for t in (turn.stream_tail or []) if t and t.strip()]
+        if tail:
+            for i, t in enumerate(tail):
+                if self._stop_speaking.is_set():
+                    break
+                if not await deliver(t, last=(i == len(tail) - 1)):
+                    break
+        elif not self._stop_speaking.is_set():
+            # Close the ConversationRelay turn (last=true) when the model
+            # answer had no deterministic tail.
+            try:
+                await self.send(protocol.text(" ", last=True))
+            except Exception:
+                pass
+
+        self._last_spoken = spoken
+        if not self._stop_speaking.is_set():
+            await self._emit("speech",
+                             segments=[speech.strip_breaks(s) for s in spoken],
+                             intent=turn.intent,
+                             chars=sum(speech.spoken_chars(s) for s in spoken),
+                             breaths=sum(speech.breath_count(s) for s in spoken),
+                             model_used=self._turn_model_used,
+                             first_token_ms=self._turn_first_token_ms,
+                             llm_first_token_ms=self._turn_llm_ttft_ms,
+                             mode="hybrid")
 
     async def _wait_for_playback(self, segments: List[str]) -> None:
         """Let the audio queued behind the last token finish before ``end``.
@@ -296,7 +464,7 @@ class CallSession:
                 return
             await asyncio.sleep(0.1)
 
-    async def _stream(self, segments: List[str], started: float) -> None:
+    async def _stream(self, segments: List[str], started: float, intent: str = "") -> None:
         first = True
         for si, segment in enumerate(segments):
             chunks = _chunks(segment)
@@ -314,8 +482,12 @@ class CallSession:
                 except Exception:
                     return
                 if first:
-                    self.stats.add_latency((time.perf_counter() - started) * 1000)
+                    ms = round((time.perf_counter() - started) * 1000, 1)
+                    self._turn_first_token_ms = ms
+                    self.stats.add_latency(ms)
                     first = False
+                    await self._emit("latency", first_token_ms=ms, intent=intent,
+                                     llm_first_token_ms=None, model_used=False)
                 # A tiny gap keeps TTS natural without adding audible latency
                 # after the first token.
                 await asyncio.sleep(0.02)
@@ -369,6 +541,15 @@ class CallSession:
         # watcher is still the live one (touch_silence replaces it).
         if not self.closed and asyncio.current_task() is self._silence:
             self._silence = asyncio.create_task(self._silence_watch())
+
+
+def _with_prefix(prefix: str, stream):
+    """Yield a deterministic sentence (the masking notice) before a stream."""
+    async def _gen():
+        yield prefix
+        async for item in stream:
+            yield item
+    return _gen()
 
 
 def _chunks(segment: str) -> List[str]:

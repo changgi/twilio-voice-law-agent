@@ -200,6 +200,20 @@ def find_leaks(text: str) -> List[Finding]:
     return mask(text).findings
 
 
+def mask_previews(findings: List[Finding]) -> List[Dict[str, str]]:
+    """Safe before/after rows for the live desk.
+
+    Before = only the *shape* the masker computed (``***-****-****``), never
+    the original digits; after = the placeholder token the desk shows.
+    """
+    rows: List[Dict[str, str]] = []
+    for f in findings:
+        label = KIND_LABEL.get(f.kind, f.kind)
+        rows.append({"kind": f.kind, "label": label, "pattern": f.shape,
+                     "token": f"[{label}]"})
+    return rows
+
+
 class PrivacyLedger:
     """Aggregate, non-identifying counters for the call and for /stats."""
 

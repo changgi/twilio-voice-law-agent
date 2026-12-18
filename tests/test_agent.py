@@ -98,9 +98,14 @@ async def test_goodbye_closes_call(agent):
 async def test_english_caller_switches_language(agent):
     s = state()
     turn = await agent.respond(s, "Can you tell me the CTR reporting deadline?")
-    assert turn.language is None  # set by session, not required every turn
+    assert turn.language == "en-US"  # the session sends this to the TTS/STT
     assert s.language == "en-US"
     assert "Article 4-2" in turn.text
+
+    # Korean back in switches the line back (it used to stay English).
+    back = await agent.respond(s, "감사합니다")
+    assert back.language == "ko-KR"
+    assert s.language == "ko-KR"
 
 
 def test_is_english_detection():
