@@ -46,12 +46,12 @@ class FakeStreamLLM(LLMClient):
             yield chunk
 
 
-def _collect_stream(llm, draft, allowed, lang="ko-KR"):
+def _collect_stream(llm, draft, allowed, lang="ko-KR", facts="금액 2,700만 원"):
     meta = {}
     async def run():
         out = []
         async for sentence in llm.stream_polish(
-                facts="금액 2,700만 원", draft=draft, allowed_citations=allowed,
+                facts=facts, draft=draft, allowed_citations=allowed,
                 lang=lang, meta=meta):
             out.append(sentence)
         return out
@@ -115,6 +115,29 @@ def test_stream_polish_rejects_an_invented_number():
     )
     assert out == ["현금 2,700만 원이면 보고 대상입니다."]
     assert meta["rejected"] == "ungrounded_number"
+
+
+def test_a_number_from_the_rule_engine_facts_completes_a_followup_stream():
+    # The English follow-up draft states only the deadline; the model restates
+    # the case amount from the facts ("금액 1,200만 원").  It is grounded, so the
+    # rest of the answer must still be spoken (it used to stop after one line).
+    llm = FakeStreamLLM([
+        "The CTR is due within 30 days of the transaction date. ",
+        "The amount is 12 million won. ",
+        "Basis: the Specific Financial Information Act, Article 4-2.",
+    ])
+    out, meta = _collect_stream(
+        llm,
+        "The CTR is due within 30 days of the transaction date. "
+        "Basis: the Specific Financial Information Act, Article 4-2.",
+        ["특정금융정보법 제4조의2"], lang="en-US", facts="금액 1,200만 원, 현금",
+    )
+    assert out == [
+        "The CTR is due within 30 days of the transaction date.",
+        "The amount is 12 million won.",
+        "Basis: the Specific Financial Information Act, Article 4-2.",
+    ]
+    assert "rejected" not in meta
 
 
 def test_stream_polish_rejects_a_bare_wrong_article():

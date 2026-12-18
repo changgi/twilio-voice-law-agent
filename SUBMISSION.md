@@ -102,7 +102,7 @@ answer instead of a wall of Korean.
 
 ### Accomplishments
 
-* 265 automated tests: protocol validation, TwiML escaping, signature check, PII masking
+* 266 automated tests: protocol validation, TwiML escaping, signature check, PII masking
   matrix, amount parsing, every rule, off-topic abstention, LLM streaming guard (an invented
   citation or number is rejected), deterministic fallback on provider failure, follow-up
   context answers, English/US comparison, and end-to-end conversations over a real
@@ -160,7 +160,7 @@ allowed to use.
 >   basis and action, the hybrid/rule mode, and `first_token_ms`. The simulator's side
 >   panel shows the same.
 >
-> The suite is now 265 automated tests plus 14 simulator client scenarios (up from 214).
+> The suite is now 266 automated tests plus 14 simulator client scenarios (up from 214).
 > The new tests pin the stream guard (an invented article or number is rejected), the
 > deterministic fallback when the provider fails, the language switch in both
 > directions, the follow-up answers, and the desk's safe mask patterns.
@@ -174,7 +174,7 @@ allowed to use.
 > 되물어 채운 뒤 고액현금거래(CTR)·의심거래보고(STR)·고객확인(CDD/EDD) 해당 여부를 결정론
 > 규칙으로 계산하고, 근거 조문(특정금융정보법 제4조의2 등)을 그대로 인용합니다. 지식베이스에
 > 없는 질문은 지어내지 않고 기권하며, 통화 중 나온 계좌·주민번호·전화번호는 즉시 마스킹되고
-> 원문은 저장되지 않습니다. 265개 자동 테스트·브라우저 시뮬레이터·실시간 판정 데스크 포함.
+> 원문은 저장되지 않습니다. 266개 자동 테스트·브라우저 시뮬레이터·실시간 판정 데스크 포함.
 
 ---
 

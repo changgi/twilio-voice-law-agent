@@ -39,9 +39,10 @@ _WON_EXPR = re.compile(r"[\d,일이삼사오육칠팔구십백천만억조]+(?:\
 
 SYSTEM_PROMPT = (
     "당신은 한국 금융회사 준법감시 담당자를 돕는 전화 상담원입니다. "
-    "아래 '사실'만 사용해, 초안의 내용을 빠뜨리지 말고 같은 순서로 구어체 한국어로 다시 말하세요. "
-    "초안에 없는 새로운 법 조문, 금액, 기한을 만들어내지 마세요. "
-    "숫자와 조문 번호는 사실에 적힌 그대로만 쓰세요. "
+    "초안의 내용을 빠뜨리지 말고 같은 순서로 구어체 한국어로 다시 말하세요. "
+    "'사실'은 배경 설명일 뿐입니다. 말로 할 내용은 '초안'에 적힌 것만 바꿔 말하세요. "
+    "초안에 없는 새로운 법 조문, 금액, 건수, 기한을 만들어내지 마세요. "
+    "숫자와 조문 번호는 초안에 적힌 것만 그대로 쓰고, 초안에 없는 숫자는 절대 쓰지 마세요. "
     "존댓말을 쓰고, 한 문장은 45자 이내로 짧게 끊으세요.\n"
     "말은 가로로 흘리지 말고 세로로 끊어 말하듯 쓰세요. "
     "한 문장에는 한 가지만 담고, 금액·기한·조문 번호는 앞뒤 문장과 떼어 짧은 문장으로 따로 세우세요. "
@@ -52,10 +53,10 @@ SYSTEM_PROMPT = (
 
 SYSTEM_PROMPT_EN = (
     "You are the on-call compliance desk assistant for a Korean financial institution. "
-    "Rephrase the supplied draft for the ear, using ONLY the facts given. "
-    "Keep every point of the draft, in the same order — do not drop or add advice. "
-    "Do not invent any statute, article number, amount, deadline or threshold. "
-    "Keep numbers and article references exactly as they appear in the facts. "
+    "Rephrase the supplied draft for the ear. The facts are background only: "
+    "say only what the draft says, in the same order — do not drop or add anything. "
+    "Do not invent any statute, article number, amount, count, deadline or threshold. "
+    "Use only numbers and article references that appear in the draft; never add a figure that is not written in the draft. "
     "Use short spoken English sentences of 20 words or less, one idea per sentence."
 )
 
@@ -152,16 +153,23 @@ def numeric_tokens(text: str) -> Set[str]:
         return " "
 
     stripped = _WON_EXPR.sub(_won, text)
+
+    def _en_money(match: "re.Match[str]") -> str:
+        # "12 million" is one amount (12,000,000) — the bare "12" must not
+        # linger as a separate token, or a correct restatement of the facts
+        # ("The amount is 12 million won") would be rejected as ungrounded.
+        try:
+            value = int(float(match.group(1).replace(",", "")) * _EN_SCALE[match.group(2).lower()])
+            tokens.add(str(value))
+        except (ValueError, KeyError):
+            pass
+        return " "
+
+    stripped = _EN_MONEY_RE.sub(_en_money, stripped)
     for m in _NUMBER_RE.finditer(stripped):
         value = _canon_number(m.group(0))
         if value:
             tokens.add(value)
-    for m in _EN_MONEY_RE.finditer(text):
-        try:
-            value = int(float(m.group(1).replace(",", "")) * _EN_SCALE[m.group(2).lower()])
-            tokens.add(str(value))
-        except (ValueError, KeyError):
-            continue
     return tokens
 
 
@@ -424,9 +432,9 @@ class LLMClient:
         Each sentence is emitted the moment the model finishes it, so the TTS
         starts speaking while the rest of the answer is still being generated.
         A sentence that cites an article not in ``allowed_citations`` or carries
-        a number that is not in the draft is never yielded; the stream stops
-        and the caller falls back to the deterministic answer when nothing has
-        been spoken yet.
+        a number that is not in the draft (nor in the rule-engine ``facts``) is
+        never yielded; the stream stops and the caller falls back to the
+        deterministic answer when nothing has been spoken yet.
         """
         if not self.available:
             return
@@ -441,8 +449,15 @@ class LLMClient:
             "허용된 조문": list(allowed_citations),
             "언어": "English" if (lang or "").startswith("en") else "한국어",
         }, ensure_ascii=False)
-        allowed_numbers = numeric_tokens(draft)
-        max_total = max(240, len(draft) * 2)
+        # A follow-up draft states only the rule ("The CTR is due within 30
+        # days"); the model often restates the case amount from the facts
+        # ("The amount is 12 million won").  Facts come from the rule engine, so
+        # their numbers are grounded too — only an invented figure is rejected.
+        allowed_numbers = numeric_tokens(draft) | numeric_tokens(facts or "")
+        # A short follow-up draft ("The CTR is due within 30 days…") is often
+        # rephrased by the model with a sentence or two of context; the 240-char
+        # floor used to stop the stream before the basis sentence.
+        max_total = max(400, len(draft) * 2)
         started = time.perf_counter()
         first_token = True
         buf = ""

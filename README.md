@@ -19,7 +19,7 @@ Twilio **ConversationRelay**가 음성(STT·TTS·턴테이킹·끼어들기)을 
 | 사용 API | Twilio ConversationRelay (WebSocket), TwiML `<Connect><ConversationRelay>` |
 | 언어 | 한국어 우선, 영어 통화 자동 전환 |
 | 지식 근거 | 7개 법령 · 45개 조문 (국가법령정보센터 원문) |
-| 테스트 | `pytest` **265 항목 전부 통과** (+ 시뮬레이터 클라이언트 하네스 14 시나리오) |
+| 테스트 | `pytest` **266 항목 전부 통과** (+ 시뮬레이터 클라이언트 하네스 14 시나리오) |
 | 판정 구조 | **하이브리드** — 판정·조문·마스킹·금액은 결정론 코드, 자연어 응대는 LLM 문장 스트리밍(장애 시 템플릿 폴백) |
 
 ---
@@ -179,7 +179,7 @@ app/
   outbound.py      아웃바운드 발신(심사자 트리거)
   static/          index.html · simulator.html
 data/kofiu_legal_db.json
-tests/             265 항목 (+ simulator_client_harness.mjs 14 시나리오)
+tests/             266 항목 (+ simulator_client_harness.mjs 14 시나리오)
 scripts/           demo_call.py · screenshot_simulator.py · make_architecture.py
 docs/              architecture.png · simulator.png
 ```
