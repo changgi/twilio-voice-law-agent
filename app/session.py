@@ -233,7 +233,7 @@ class CallSession:
                               time.perf_counter())
 
     # -- outbound speech -------------------------------------------------
-    async def _speak(self, turn: Turn, started: float) -> None:
+    async def _speak(self, turn: Turn, started: float, *, restart_silence: bool = True) -> None:
         self._stop_speaking.clear()
         # Everything spoken leaves through here, so this is where display text
         # becomes speech text: "2,700만 원" -> "이천칠백만 원".  A TTS engine
@@ -262,8 +262,18 @@ class CallSession:
         try:
             await self._speech
         except asyncio.CancelledError:
-            return
-        self._start_silence()
+            # Barge-in cancels only the speech task (the stop flag is set); when
+            # the calling task itself is cancelled (a replaced silence watcher),
+            # the cancellation has to keep going.
+            if self._stop_speaking.is_set():
+                return
+            raise
+        # The silence watcher that called _speak (a prompt or the goodbye) arms
+        # its own successor.  Letting it run here cancelled the calling task —
+        # itself — at the next await, so the goodbye's end frame and closed
+        # flag were lost whenever the playout wait actually slept.
+        if restart_silence and not self.closed:
+            self._start_silence()
 
     async def _wait_for_playback(self, segments: List[str]) -> None:
         """Let the audio queued behind the last token finish before ``end``.
@@ -345,7 +355,7 @@ class CallSession:
         self._silence_prompts += 1
         if self._silence_prompts > 2:
             turn = self.agent._goodbye(self.state)
-            await self._speak(turn, time.perf_counter())
+            await self._speak(turn, time.perf_counter(), restart_silence=False)
             await self._wait_for_playback(self._last_spoken)
             await self._emit("ended", reason="silence")
             await self.send(protocol.end())
@@ -354,7 +364,11 @@ class CallSession:
         prompt = "계속 계시나요? 거래 금액이나 방법을 말씀해 주시면 바로 판단해 드리겠습니다."
         if self.state.language.startswith("en"):
             prompt = "Are you still there? Tell me the amount and how it was paid."
-        await self._speak(Turn([prompt], intent="silence"), time.perf_counter())
+        await self._speak(Turn([prompt], intent="silence"), time.perf_counter(), restart_silence=False)
+        # The next round is this watcher's successor; arm it only while this
+        # watcher is still the live one (touch_silence replaces it).
+        if not self.closed and asyncio.current_task() is self._silence:
+            self._silence = asyncio.create_task(self._silence_watch())
 
 
 def _chunks(segment: str) -> List[str]:

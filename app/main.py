@@ -362,8 +362,13 @@ async def simulator_ws(ws: WebSocket) -> None:
     async def send(msg: Dict[str, Any]) -> None:
         if msg.get("type") == "text":
             # The browser has no SSML: it shows and speaks the sentence itself.
-            await ws.send_json({"kind": "token",
-                                "token": speech.strip_breaks(msg.get("token", "")),
+            # Keep the frame's trailing space: the text protocol separates one
+            # sentence frame from the next with it, and strip_breaks() trims it.
+            raw = msg.get("token", "")
+            token = speech.strip_breaks(raw)
+            if raw and raw[-1].isspace():
+                token += " "
+            await ws.send_json({"kind": "token", "token": token,
                                 "last": bool(msg.get("last"))})
         elif msg.get("type") == "end":
             await ws.send_json({"kind": "end",

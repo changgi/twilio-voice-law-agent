@@ -318,7 +318,7 @@ scenarios['three voice turns in a row re-arm the microphone automatically'] = ()
     assert.equal(env.spoken.length, spokenBefore + 1, `turn ${i + 1}: one utterance per answer`);
     assert.equal(env.spoken[env.spoken.length - 1], chunks.join('').trim());
     const lastBubble = env.ids.transcript.lastElementChild;
-    assert.equal(lastBubble.textContent, chunks.join(''));
+    assert.equal(lastBubble.textContent, chunks.join('').trim());
     assert.equal(env.state().speaking, true);
 
     env.advance(600);                                     // TTS ends
@@ -334,6 +334,23 @@ scenarios['three voice turns in a row re-arm the microphone automatically'] = ()
   assert.equal(env.ws.sentOfType('user').length, 3);
   assert.ok(env.cancels <= 8, 'a cancel per speak, not a cancel storm');
   noErrors(env, 'three turns');
+};
+
+scenarios['token frames that lost their trailing space are still separated'] = () => {
+  const env = makeEnv({ tts: 'auto' });
+  env.startCall();
+  env.advance(1000);
+  env.click('mic');
+  env.advance(20);
+  env.fireResult(env.recs[0], '현금 900만 원 나눠 넣었어요', true);
+  // a frame without the protocol's trailing space: the page must not glue
+  // two sentences together into "…대상입니다.현금 등…"
+  env.reply(['보고 대상입니다.', '현금 등 1천만 원 이상입니다.']);
+  assert.equal(env.ids.transcript.lastElementChild.textContent,
+               '보고 대상입니다. 현금 등 1천만 원 이상입니다.');
+  assert.equal(env.spoken[env.spoken.length - 1],
+               '보고 대상입니다. 현금 등 1천만 원 이상입니다.');
+  noErrors(env, 'token spacing');
 };
 
 scenarios['a TTS onend that never fires still re-arms the mic (fallback timer)'] = () => {

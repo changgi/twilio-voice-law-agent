@@ -164,6 +164,7 @@ const sim = {
   ttsStartTimer: null,
   ttsPrimed: false,
   streamBubble: null,    // bubble the current answer's tokens are appended to
+  streamText: '',        // the answer so far, one space between frames
 };
 
 const TTS_START_TIMEOUT_MS = 1800;   // utterance never began (iOS blocks synth without a gesture)
@@ -456,6 +457,7 @@ function renderTurn(t){
 $('#start').onclick = () => {
   primeTts();
   sim.autoListen = false; callEnded = false;
+  sim.streamBubble = null; sim.streamText = '';
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/simulator/ws`);
   ws.onopen = () => {
@@ -475,11 +477,16 @@ $('#start').onclick = () => {
       // The answer arrives as several token frames.  Collect them into one
       // bubble and speak the whole answer once — the old code called speak()
       // on the first frame only and cancelled the synthesizer on every turn.
+      // Each frame is a sentence: join with a space so two frames never run
+      // together as "…대상입니다.현금 등…".
+      const piece = String(m.token || '').trim();
+      if(piece) sim.streamText = sim.streamText ? sim.streamText + ' ' + piece : piece;
       if(!sim.streamBubble) sim.streamBubble = addBubble('', 'agent');
-      sim.streamBubble.textContent += m.token;
+      sim.streamBubble.textContent = sim.streamText;
       if(m.last){
-        const full = sim.streamBubble.textContent;
+        const full = sim.streamText;
         sim.streamBubble = null;
+        sim.streamText = '';
         agentSpeak(full);
       }
       transcript.scrollTop = transcript.scrollHeight;
@@ -500,7 +507,7 @@ function hangupUI(){
   callEnded = true;
   sim.autoListen = false;
   clearTimeout(sim.listenTimer); clearTimeout(sim.retryTimer);
-  sim.streamBubble = null;
+  sim.streamBubble = null; sim.streamText = '';
   releaseRec();
   stopSpeaking();
   setMic('idle');

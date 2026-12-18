@@ -109,6 +109,11 @@ def test_simulator_three_turns_in_a_row_all_answer(client):
                 if msg["last"]:
                     break
             assert "".join(tokens).strip(), f"turn {i}: empty answer"
+            # Frames keep their separating space (strip_breaks used to eat it and
+            # two sentences arrived glued as "…대상입니다.현금 등…").
+            joined = "".join(tokens)
+            assert joined == " ".join(t.strip() for t in tokens) + (" " if joined.endswith(" ") else "")
+            assert not re.search(r"[.!?][가-힣]", joined), f"turn {i}: frames glued: {joined[:120]!r}"
             # Every answer is streamed in one or more frames and closed by exactly one last=True
 
 
@@ -202,3 +207,53 @@ def test_simulator_client_voice_loop_runs_three_turns():
     assert proc.returncode == 0, proc.stdout + "\n" + proc.stderr
     assert "client scenarios passed" in proc.stdout
     assert "three voice turns in a row" in proc.stdout
+
+
+def test_silence_goodbye_really_ends_when_playout_tail_is_on(settings, agent):
+    """Production has PLAYOUT_TAIL=true: the goodbye must send `end` once and close.
+
+    _speak() used to arm another silence watcher at the end of its own speech;
+    when the watcher calling it was the goodbye itself, that armed watcher's
+    cancel hit the goodbye at its next await (the playout wait), so the `end`
+    frame and the closed flag were never reached and the goodbye repeated every
+    eight seconds on the live simulator.
+    """
+    import asyncio
+    from app.session import CallSession, Stats
+
+    sent = []
+
+    async def send(msg):
+        sent.append(msg)
+
+    prodish = settings.__class__(**{
+        **settings.__dict__,
+        "silence_timeout_s": 0.01,
+        "playout_tail": True,
+        "playout_pad_s": 0.02,
+        "playout_sec_per_char": 0.0,
+        "vertical_speech": False,
+    })
+    session = CallSession("SIMend", send, agent, prodish, Stats())
+
+    async def run():
+        await session.on_setup({"sessionId": "SIMend", "customParameters": {}})
+        session._start_silence()
+        await asyncio.sleep(0.4)
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(run())
+        assert session.closed is True
+        assert sent[-1]["type"] == "end"
+        tokens = "".join(m.get("token", "") for m in sent if m.get("type") == "text")
+        assert tokens.count("계속 계시나요") == 2
+        assert tokens.count("좋은 하루") == 1, "the goodbye must be spoken once, not every 8 seconds"
+        assert session._silence is None or session._silence.done()
+    finally:
+        pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+        for t in pending:
+            t.cancel()
+        if pending:
+            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+        loop.close()
