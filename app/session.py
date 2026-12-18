@@ -315,6 +315,18 @@ class CallSession:
         self._cancel_silence()
         self._silence = asyncio.create_task(self._silence_watch())
 
+    def touch_silence(self) -> None:
+        """Caller-side activity: restart the silence countdown.
+
+        The browser simulator pings while the microphone is open or the answer is
+        still playing, so the "계속 계시나요?" prompt only arrives after a real
+        pause.  It does not seed a countdown that was not running (for example
+        mid-answer); ``_speak`` starts that one when the tokens are out.
+        """
+        if self.closed or self._silence is None:
+            return
+        self._start_silence()
+
     def _cancel_silence(self) -> None:
         if self._silence and not self._silence.done():
             self._silence.cancel()

@@ -406,6 +406,11 @@ async def simulator_ws(ws: WebSocket) -> None:
             elif kind == "interrupt":
                 await session.handle({"type": "interrupt", "utteranceUntilInterrupt": ""})
             elif kind == "ping":
+                # The browser sends this while the microphone is open or the
+                # answer is still being spoken.  The 8-second silence prompt is
+                # an agent answer: if it fired mid-dictation it would cut the
+                # caller off (and, on iOS, over an open recognizer).
+                session.touch_silence()
                 await ws.send_json({"kind": "pong"})
             if session.closed:
                 break

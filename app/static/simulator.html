@@ -102,7 +102,8 @@
 
       <div class="note">
         실제 전화는 Twilio 번호로 걸면 같은 두뇌가 받습니다. 이 화면은 번호 없이 시연·녹화할 수 있는 시뮬레이터이고,
-        브라우저 음성인식(Chrome/Edge)이 없으면 글로 입력하면 됩니다. 음성은 브라우저 안에서만 합성됩니다.
+        마이크 버튼을 한 번 누르면 상담원 응답이 끝난 뒤 자동으로 다음 말을 듣습니다(Chrome·Edge·Safari).
+        음성인식이 없는 브라우저에서는 글로 입력하면 됩니다. 음성은 브라우저 안에서만 합성됩니다.
       </div>
     </section>
 
@@ -135,7 +136,41 @@
 <script>
 const $ = s => document.querySelector(s);
 const transcript = $('#transcript');
-let ws = null, speaking = false, recog = null, maskCount = 0, started = false;
+let ws = null, maskCount = 0, started = false, callEnded = false;
+
+// One state machine for the voice loop.  Recognition and speech synthesis share
+// the phone's audio session, so they must never run at the same time:
+//   listening -> (final) -> thinking -> speaking -> (TTS end) -> listening
+// A previous version kept no state at all: `speaking` was written but never
+// read, every mic tap built a brand-new SpeechRecognition on top of the old
+// one, and the answer's tokens each called speechSynthesis.cancel()/speak().
+// On iPhone (WebKit) that is the "first turn works, every turn after is deaf"
+// report: the recognizer is started while TTS still owns the audio session
+// (or throws InvalidStateError, silently, inside the click handler), and a
+// recognition session opened after audio playback receives silence.
+const sim = {
+  autoListen: false,     // caller chose voice once -> keep re-arming after each answer
+  rec: null,             // the one live SpeechRecognition instance
+  listening: false,
+  recTimer: null,
+  retryTimer: null,
+  listenTimer: null,
+  recStarts: 0,
+  sends: 0,
+  lastError: '',
+  ttsActive: false,
+  ttsSeq: 0,             // invalidates callbacks of a cancelled utterance
+  ttsTimer: null,
+  ttsStartTimer: null,
+  ttsPrimed: false,
+  streamBubble: null,    // bubble the current answer's tokens are appended to
+};
+
+const TTS_START_TIMEOUT_MS = 1800;   // utterance never began (iOS blocks synth without a gesture)
+const TTS_MS_PER_CHAR = 190;
+const TTS_MIN_MS = 2500, TTS_MAX_MS = 30000;
+const REC_START_TIMEOUT_MS = 3000;   // start() never fired onstart (busy audio session)
+const REC_SILENCE_TIMEOUT_MS = 8000; // session open but not a single word (WebKit silent-audio bug)
 
 function addBubble(text, cls){
   const b = document.createElement('div');
@@ -146,15 +181,252 @@ function addBubble(text, cls){
   return b;
 }
 function setStatus(t){ $('#status').textContent = t; }
+function setMic(mode){
+  const mic = $('#mic');
+  mic.classList.toggle('rec', mode === 'listening');
+  mic.textContent = mode === 'listening' ? '⏹ 인식 중' : '🎙 말하기';
+  mic.dataset.state = mode;
+  mic.setAttribute('aria-pressed', mode === 'listening' ? 'true' : 'false');
+}
+
+// ---- speech synthesis (one utterance per answer, with an end fallback) ----
+function clearTtsTimers(){
+  clearTimeout(sim.ttsTimer); clearTimeout(sim.ttsStartTimer);
+  sim.ttsTimer = null; sim.ttsStartTimer = null;
+}
+function stopSpeaking(){
+  sim.ttsSeq++;                      // late onend/onerror of the old utterance is ignored
+  clearTtsTimers();
+  sim.ttsActive = false;
+  if('speechSynthesis' in window){ try{ speechSynthesis.cancel(); }catch(e){} }
+}
+function primeTts(){
+  // iOS Safari only lets the synthesizer start from a user gesture.  A silent
+  // utterance inside the tap unlocks it for the answers that arrive later.
+  if(!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
+  try{
+    if(speechSynthesis.getVoices) speechSynthesis.getVoices();
+    if(!sim.ttsPrimed){
+      const u = new SpeechSynthesisUtterance(' ');
+      u.volume = 0; u.lang = 'ko-KR';
+      speechSynthesis.speak(u);
+      sim.ttsPrimed = true;
+    }
+  }catch(e){}
+}
 function speak(text, lang='ko-KR'){
-  if(!('speechSynthesis' in window)) return;
+  text = (text || '').trim();
+  if(!text){ afterSpeech(); return; }
+  stopSpeaking();
+  if(!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined'){
+    afterSpeech(); return;
+  }
   const u = new SpeechSynthesisUtterance(text);
   u.lang = lang; u.rate = 1.02; u.pitch = 1.0;
-  const ko = speechSynthesis.getVoices().find(v => v.lang && v.lang.startsWith('ko'));
-  if(lang.startsWith('ko') && ko) u.voice = ko;
-  speechSynthesis.cancel();
-  speechSynthesis.speak(u);
+  try{
+    const ko = (speechSynthesis.getVoices ? speechSynthesis.getVoices() : [])
+      .find(v => v.lang && v.lang.startsWith('ko'));
+    if(lang.startsWith('ko') && ko) u.voice = ko;
+  }catch(e){}
+  const id = ++sim.ttsSeq;
+  sim.ttsActive = true;
+  setStatus('상담원 발화 중');
+  let done = false;
+  const finish = () => {
+    if(done || id !== sim.ttsSeq) return;
+    done = true;
+    clearTtsTimers();
+    sim.ttsActive = false;
+    afterSpeech();
+  };
+  u.onstart = () => {
+    if(id !== sim.ttsSeq) return;
+    // onend sometimes never fires (iOS): cap the wait by the text's own length.
+    if(sim.ttsStartTimer){ clearTimeout(sim.ttsStartTimer); sim.ttsStartTimer = null; }
+    if(sim.ttsTimer) clearTimeout(sim.ttsTimer);
+    const ms = Math.min(TTS_MAX_MS, Math.max(TTS_MIN_MS, text.length * TTS_MS_PER_CHAR + 1500));
+    sim.ttsTimer = setTimeout(finish, ms);
+  };
+  u.onend = finish;
+  u.onerror = finish;
+  // A blocked synthesizer never starts; do not hold the mic behind silence.
+  sim.ttsStartTimer = setTimeout(finish, TTS_START_TIMEOUT_MS);
+  try{ speechSynthesis.speak(u); }catch(e){ finish(); }
 }
+function afterSpeech(){
+  if(callEnded || !started) return;
+  if(sim.autoListen && !sim.listening){
+    setStatus('듣는 중');
+    scheduleListen(220);            // let the audio session clear before the next session
+  } else if(!sim.listening){
+    setStatus('통화 중 · 마이크를 누르고 말하세요');
+  }
+}
+function scheduleListen(ms){
+  clearTimeout(sim.listenTimer);
+  sim.listenTimer = setTimeout(() => {
+    if(started && !callEnded && sim.autoListen && !sim.listening && !sim.ttsActive) startListening(true);
+  }, ms);
+}
+function agentSpeak(text){
+  // Never leave the microphone open over the synthesizer (WebKit loses the mic).
+  if(sim.listening) stopListening();
+  speak(text);
+}
+
+// ---- speech recognition ----------------------------------------------------
+function getSR(){ return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
+function clearRecTimer(){ if(sim.recTimer){ clearTimeout(sim.recTimer); sim.recTimer = null; } }
+function releaseRec(){
+  clearRecTimer();
+  const r = sim.rec;
+  sim.rec = null;
+  sim.listening = false;
+  if(r){
+    // Detach first: an aborted session still fires error/end, and a stale
+    // instance's event must never touch the state of the next one.
+    r.onstart = r.onresult = r.onerror = r.onend = r.onnomatch = null;
+    try{ r.abort(); }catch(e){}
+  }
+}
+function stopListening(){
+  releaseRec();
+  setMic('idle');
+}
+function startListening(auto){
+  if(!started || callEnded || sim.listening) return;
+  const SR = getSR();
+  if(!SR){ addBubble('이 브라우저는 음성인식을 지원하지 않습니다. 글로 입력해 주세요.', 'meta'); sim.autoListen = false; return; }
+  if(sim.ttsActive) stopSpeaking();   // barge-in: the caller talks over the answer
+  releaseRec();
+  let r;
+  try{ r = new SR(); }catch(e){ sim.lastError = String(e && e.name || e); setStatus('음성인식을 시작하지 못했어요'); return; }
+  sim.rec = r;
+  r.lang = 'ko-KR';
+  r.interimResults = true;
+  r.continuous = false;
+  r.maxAlternatives = 1;
+  sim.recStarts++;
+  let finalSent = false, gotResult = false, errored = false;
+  const isCurrent = () => sim.rec === r;
+
+  r.onstart = () => {
+    if(!isCurrent()) return;
+    sim.listening = true;
+    setMic('listening');
+    setStatus(auto ? '듣는 중 · 말씀하세요' : '듣는 중 · 말씀하세요');
+    clearRecTimer();
+    // A session that opens and never produces a word is WebKit's silent-audio
+    // fault.  Release it with a clear message instead of hanging on "인식 중".
+    sim.recTimer = setTimeout(() => {
+      if(!isCurrent() || gotResult) return;
+      releaseRec();
+      setMic('idle');
+      sim.autoListen = false;
+      setStatus('음성인식 응답 없음');
+      addBubble('마이크가 응답하지 않았어요. 다시 🎙 말하기를 누르거나 아래에 글로 입력해 주세요.', 'meta');
+    }, REC_SILENCE_TIMEOUT_MS);
+  };
+  r.onresult = ev => {
+    if(!isCurrent()) return;
+    gotResult = true;
+    clearRecTimer();
+    const results = (ev && ev.results) || [];
+    let text = '', final = false;
+    for(let i = 0; i < results.length; i++){
+      const res = results[i];
+      if(res && res[0]) text += res[0].transcript || '';
+      if(res && res.isFinal) final = true;
+    }
+    text = text.trim();
+    $('#text').value = text;
+    if(!final) return;
+    if(finalSent) return;
+    finalSent = true;
+    // abort() the moment the final word is in.  WebKit holds the audio session
+    // until the recognizer is aborted; the answer's TTS needs it next, and the
+    // following session must open on a released session.
+    releaseRec();
+    setMic('idle');
+    if(text) send(text);
+    else { setStatus('다시 말씀해 주세요'); afterSpeech(); }
+  };
+  r.onerror = ev => {
+    if(!isCurrent()) return;
+    errored = true;
+    const code = (ev && ev.error) || 'error';
+    sim.lastError = code;
+    releaseRec();
+    setMic('idle');
+    if(code === 'aborted') return;
+    if(code === 'not-allowed' || code === 'service-not-allowed'){
+      sim.autoListen = false;
+      setStatus('마이크 권한 필요');
+      addBubble('마이크 사용이 막혀 있어요. 브라우저 주소창의 마이크 권한을 허용해 주세요.', 'meta');
+    } else if(code === 'audio-capture'){
+      sim.autoListen = false;
+      setStatus('마이크 없음');
+      addBubble('마이크를 찾지 못했어요. 아래에 글로 입력해 주세요.', 'meta');
+    } else if(code === 'no-speech'){
+      setStatus('듣는 중 · 다시 말해 주세요');
+      if(sim.autoListen) scheduleListen(500);
+    } else if(code === 'network'){
+      sim.autoListen = false;
+      setStatus('음성인식 연결 오류');
+      addBubble('음성인식 서비스에 연결하지 못했어요. 글로 입력해 주세요.', 'meta');
+    } else {
+      setStatus('음성인식 오류: ' + code);
+    }
+  };
+  r.onend = () => {
+    if(!isCurrent()) return;
+    // Ended with no final result: keep whatever interim text arrived in the box
+    // so it is not lost, and leave the mic ready for another tap.
+    const interim = ($('#text').value || '').trim();
+    releaseRec();
+    setMic('idle');
+    if(finalSent) return;
+    if(interim) setStatus('텍스트를 확인하고 보내기를 눌러 주세요');
+    else if(!errored) setStatus('듣는 중 · 다시 말해 주세요');
+  };
+
+  try{
+    r.start();
+  }catch(err){
+    // InvalidStateError: the previous session has not finished releasing the mic.
+    releaseRec();
+    setMic('idle');
+    sim.lastError = String(err && err.name || err);
+    if(err && err.name === 'InvalidStateError'){
+      clearTimeout(sim.retryTimer);
+      sim.retryTimer = setTimeout(() => {
+        if(started && !callEnded && !sim.listening && !sim.ttsActive) startListening(auto);
+      }, 350);
+    } else {
+      setStatus('음성인식을 시작하지 못했어요');
+    }
+    return;
+  }
+  // start() may never reach onstart when the audio session is busy.
+  sim.recTimer = setTimeout(() => {
+    if(!isCurrent() || sim.listening) return;
+    releaseRec();
+    setMic('idle');
+    sim.autoListen = false;
+    setStatus('마이크를 열지 못했어요');
+    addBubble('마이크를 열지 못했어요. 잠시 뒤 다시 눌러 주세요.', 'meta');
+  }, REC_START_TIMEOUT_MS);
+}
+
+// Keeps the server's 8-second silence prompt from arriving while the caller is
+// listening or the answer is still being spoken — that prompt is an agent
+// answer and would abort the open microphone.
+setInterval(() => {
+  if(ws && ws.readyState === 1 && !callEnded && (sim.listening || sim.ttsActive)){
+    try{ ws.send(JSON.stringify({type:'ping'})); }catch(e){}
+  }
+}, 3000);
+
 function renderTurn(t){
   const v = $('#verdicts'); v.innerHTML = '';
   if(!t.verdicts || !t.verdicts.length){
@@ -182,6 +454,8 @@ function renderTurn(t){
 }
 
 $('#start').onclick = () => {
+  primeTts();
+  sim.autoListen = false; callEnded = false;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/simulator/ws`);
   ws.onopen = () => {
@@ -193,21 +467,20 @@ $('#start').onclick = () => {
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if(m.kind === 'greeting'){
-      addBubble(m.text, 'agent'); speak(m.text); setStatus('상담원 발화 중');
+      addBubble(m.text, 'agent'); agentSpeak(m.text);
     } else if(m.kind === 'user'){
       addBubble(m.text, 'user');
       if(m.masked && m.masked.length){ maskCount += m.masked.length; $('#masked').textContent = maskCount + '건 (' + m.masked.map(x=>x.kind).join(', ') + ')'; }
     } else if(m.kind === 'token'){
-      if(m.last){ speaking = false; setStatus('듣는 중'); }
-      else { speaking = true; }
-      const last = transcript.lastElementChild;
-      if(last && last.classList.contains('agent') && last.dataset.streaming === '1'){
-        last.textContent += m.token;
-      } else {
-        const b = addBubble(m.token, 'agent'); b.dataset.streaming = '1';
-        b.addEventListener('animationend', ()=> b.dataset.streaming = '0');
-        setTimeout(()=> b.dataset.streaming = '0', 400);
-        speak(m.token);
+      // The answer arrives as several token frames.  Collect them into one
+      // bubble and speak the whole answer once — the old code called speak()
+      // on the first frame only and cancelled the synthesizer on every turn.
+      if(!sim.streamBubble) sim.streamBubble = addBubble('', 'agent');
+      sim.streamBubble.textContent += m.token;
+      if(m.last){
+        const full = sim.streamBubble.textContent;
+        sim.streamBubble = null;
+        agentSpeak(full);
       }
       transcript.scrollTop = transcript.scrollHeight;
     } else if(m.kind === 'turn'){
@@ -224,17 +497,27 @@ $('#start').onclick = () => {
 };
 
 function hangupUI(){
+  callEnded = true;
+  sim.autoListen = false;
+  clearTimeout(sim.listenTimer); clearTimeout(sim.retryTimer);
+  sim.streamBubble = null;
+  releaseRec();
+  stopSpeaking();
+  setMic('idle');
   $('#start').disabled = false; $('#mic').disabled = true; $('#hangup').disabled = true;
   $('#text').disabled = true; $('#send').disabled = true;
   $('#dot').classList.remove('on');
-  if('speechSynthesis' in window) speechSynthesis.cancel();
 }
 
 function send(text){
-  if(!ws || ws.readyState !== 1 || !text.trim()) return;
-  if('speechSynthesis' in window) speechSynthesis.cancel();
+  if(!ws || ws.readyState !== 1 || !text || !text.trim()) return;
+  text = text.trim();
+  stopSpeaking();
+  if(sim.listening || sim.rec){ releaseRec(); setMic('idle'); }
+  sim.sends++;
   ws.send(JSON.stringify({type:'user', text}));
   $('#text').value = '';
+  setStatus('판단 중');
 }
 $('#send').onclick = () => send($('#text').value);
 $('#text').addEventListener('keydown', e => { if(e.key === 'Enter') send($('#text').value); });
@@ -249,25 +532,24 @@ $('#hangup').onclick = () => {
   setTimeout(()=>{ if(ws) ws.close(); }, 1200);
 };
 
-// Web Speech API mic (Chrome/Edge). Falls back to the text box everywhere else.
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+// Web Speech API mic.  Chrome/Edge desktop and Safari use the same API; the
+// first tap turns on continuous turn-taking (auto re-arm after each answer).
 $('#mic').onclick = () => {
-  if(!SR){ addBubble('이 브라우저는 음성인식을 지원하지 않습니다. 글로 입력해 주세요.', 'meta'); return; }
-  if(recog && $('#mic').classList.contains('rec')){
-    recog.stop(); return;
-  }
-  recog = new SR();
-  recog.lang = 'ko-KR'; recog.interimResults = true; recog.continuous = false;
-  recog.onstart = () => { $('#mic').classList.add('rec'); $('#mic').textContent = '⏹ 인식 중'; };
-  recog.onend = () => { $('#mic').classList.remove('rec'); $('#mic').textContent = '🎙 말하기'; };
-  recog.onresult = ev => {
-    const text = Array.from(ev.results).map(r => r[0].transcript).join(' ').trim();
-    $('#text').value = text;
-    if(ev.results[ev.results.length - 1].isFinal) send(text);
-  };
-  recog.onerror = () => { $('#mic').classList.remove('rec'); $('#mic').textContent = '🎙 말하기'; };
-  recog.start();
+  if(!started || callEnded) return;
+  primeTts();
+  if(sim.listening){ stopListening(); setStatus('통화 중'); return; }
+  sim.autoListen = true;
+  if(sim.ttsActive) stopSpeaking();   // barge-in: stop the answer and listen now
+  startListening(false);
 };
+
+// Small diagnostics hook (used by the browser checks; costs nothing at runtime).
+window.__simState = () => ({
+  started, callEnded, autoListen: sim.autoListen, listening: sim.listening,
+  speaking: sim.ttsActive, recStarts: sim.recStarts, sends: sim.sends,
+  error: sim.lastError, mic: $('#mic').dataset.state || 'idle',
+  status: $('#status').textContent,
+});
 </script>
 </body>
 </html>
